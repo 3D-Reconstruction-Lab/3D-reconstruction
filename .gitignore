@@ -216,3 +216,18 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# ML artifacts — never commit these
+ml/data/
+ml/weights/*.pt
+ml/weights/*.pth
+*.ckpt
+wandb/
+.ipynb_checkpoints/
+
+# env
+.env
+__pycache__/
+*.pyc
+node_modules/
