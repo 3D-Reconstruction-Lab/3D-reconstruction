@@ -219,7 +219,7 @@ __marimo__/
 
 
 # ML artifacts — never commit these
-ml/data/
+ml/datasets/data
 ml/weights/*.pt
 ml/weights/*.pth
 *.ckpt
