@@ -152,3 +152,67 @@ class GResBlock(nn.Module):
 
         return (features + x) * 0.5
 
+
+class GBottleneck(nn.Module):
+    """
+    Graph bottleneck block used in Pixel2Mesh.
+
+    Projects input features into a hidden dimension,
+    refines them through residual blocks, and produces
+    the final output features.
+    """
+
+    def __init__(
+        self,
+        block_num,
+        in_dim,
+        hidden_dim,
+        out_dim,
+        adjacency,
+        activation=True
+    ):
+        super().__init__()
+
+        # Project input features into hidden dimension
+        self.conv1 = GConv(
+            in_dim,
+            hidden_dim,
+            adjacency
+        )
+
+        # Stack residual graph blocks
+        self.blocks = nn.Sequential(
+            *[
+                GResBlock(
+                    hidden_dim,
+                    adjacency,
+                    activation=activation
+                )
+                for _ in range(block_num)
+            ]
+        )
+
+        # Project hidden features into output dimension
+        self.conv2 = GConv(
+            hidden_dim,
+            out_dim,
+            adjacency
+        )
+
+        self.relu = nn.ReLU()
+        self.activation = activation
+
+    def forward(self, features):
+        # Initial feature projection
+        x = self.conv1(features)
+
+        if self.activation:
+            x = self.relu(x)
+
+        # Refine features through residual blocks
+        x_hidden = self.blocks(x)
+
+        # Produce final output
+        x_out = self.conv2(x_hidden)
+
+        return x_out, x_hidden
