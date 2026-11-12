@@ -111,3 +111,46 @@ class GConv(nn.Module):
         )
 
         return aggregated + self_features + self.bias
+
+class GResBlock(nn.Module):
+    """
+    Graph Residual Block.
+
+    Applies two graph convolutions and combines
+    their output with the original input.
+    """
+
+    def __init__(self, feature_dim, adjacency, activation=True):
+        super().__init__()
+
+        self.conv1 = GConv(
+            feature_dim,
+            feature_dim,
+            adjacency
+        )
+
+        self.conv2 = GConv(
+            feature_dim,
+            feature_dim,
+            adjacency
+        )
+
+        self.relu = nn.ReLU()
+        self.activation = activation
+
+    def forward(self, features):
+        # First graph convolution
+        x = self.conv1(features)
+        x = self.relu(x)
+
+        # Second graph convolution
+        x = self.conv2(x)
+
+        # Residual connection
+        x = (features + x) * 0.5
+
+        # Optional final activation
+        if self.activation:
+            x = self.relu(x)
+
+        return x
