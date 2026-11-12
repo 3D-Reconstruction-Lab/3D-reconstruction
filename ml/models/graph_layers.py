@@ -138,19 +138,17 @@ class GResBlock(nn.Module):
         self.relu = nn.ReLU()
         self.activation = activation
 
-    def forward(self, features):
-        # First graph convolution
-        x = self.conv1(features)
-        x = self.relu(x)
+        def forward(self, features):
+            x = self.conv1(features)
 
-        # Second graph convolution
-        x = self.conv2(x)
+            if self.activation:
+                x = self.relu(x)
 
-        # Residual connection
-        x = (features + x) * 0.5
+            x = self.conv2(x)
 
-        # Optional final activation
-        if self.activation:
-            x = self.relu(x)
+            if self.activation:
+                x = self.relu(x)
 
-        return x
+            return (features + x) * 0.5
+
+
