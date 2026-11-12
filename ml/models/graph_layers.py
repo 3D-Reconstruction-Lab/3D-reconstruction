@@ -52,3 +52,62 @@ class GUnpooling(nn.Module):
 
         # Append the new features to the original features.
         return torch.cat([features, new_features], dim=1)
+
+class GConv(nn.Module):
+    """
+    Graph convolution layer used in Pixel2Mesh.
+
+    Aggregates transformed features from neighboring vertices
+    and combines them with transformed self-features.
+    """
+
+    def __init__(self, in_features, out_features, adjacency):
+        super().__init__()
+
+        self.register_buffer("adjacency", adjacency.coalesce())
+
+        self.neighbor_weight = nn.Parameter(
+            torch.empty(in_features, out_features)
+        )
+
+        self.self_weight = nn.Parameter(
+            torch.empty(in_features, out_features)
+        )
+
+        self.bias = nn.Parameter(
+            torch.zeros(out_features)
+        )
+
+        nn.init.xavier_uniform_(self.neighbor_weight)
+        nn.init.xavier_uniform_(self.self_weight)
+
+    def forward(self, features):
+        neighbor_features = torch.matmul(
+            features, self.neighbor_weight
+        )
+
+        self_features = torch.matmul(
+            features, self.self_weight
+        )
+
+        batch_size, num_vertices, out_features = neighbor_features.shape
+
+        # Reshape so sparse matrix multiplication handles all batches.
+        neighbor_features = (
+            neighbor_features
+            .permute(1, 0, 2)
+            .reshape(num_vertices, batch_size * out_features)
+        )
+
+        aggregated = torch.sparse.mm(
+            self.adjacency,
+            neighbor_features
+        )
+
+        aggregated = (
+            aggregated
+            .reshape(num_vertices, batch_size, out_features)
+            .permute(1, 0, 2)
+        )
+
+        return aggregated + self_features + self.bias
