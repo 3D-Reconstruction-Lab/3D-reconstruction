@@ -3,6 +3,7 @@ import pickle
 from pathlib import Path
 
 import numpy as np
+import torch
 
 
 class RestrictedUnpickler(pickle.Unpickler):
@@ -55,6 +56,26 @@ def load_obj_faces(path: Path) -> np.ndarray:
 
     return np.asarray(faces, dtype=np.int64)
 
+def convert_to_sparse_tensor(adjacency_data):
+    """Convert (indices, values, shape) into a PyTorch sparse COO tensor."""
+
+    indices, values, shape = adjacency_data
+
+    indices = torch.as_tensor(
+        np.asarray(indices, dtype=np.int64).T,
+        dtype=torch.long
+    )
+
+    values = torch.as_tensor(
+        np.asarray(values, dtype=np.float32),
+        dtype=torch.float32
+    )
+
+    return torch.sparse_coo_tensor(
+        indices,
+        values,
+        size=tuple(shape)
+    ).coalesce()
 
 def load_ellipsoid_topology(data_dir):
     """
@@ -76,7 +97,10 @@ def load_ellipsoid_topology(data_dir):
         raise ValueError("Unexpected ellipsoid metadata format.")
 
     vertex_levels = metadata[6]
-    adjacency_levels = [level[1] for level in metadata[1:4]]
+    adjacency_levels = [
+        convert_to_sparse_tensor(level[1])
+        for level in metadata[1:4]
+    ]    
     unpool_levels = metadata[4]
 
     expected_vertices = [156, 618, 2466]
@@ -140,3 +164,15 @@ def load_ellipsoid_topology(data_dir):
         "neighbor_metadata": metadata[7],
         "adjacency_levels": adjacency_levels,
     }
+
+if __name__ == "__main__":
+    data_dir = Path(__file__).parent / "data" / "ellipsoid"
+
+    topology = load_ellipsoid_topology(data_dir)
+
+    print("Adjacency matrices:")
+    for i, adj in enumerate(topology["adjacency_levels"]):
+        print(
+            f"Level {i + 1}: shape={adj.shape}, "
+            f"non-zero entries={adj._nnz()}"
+        )
