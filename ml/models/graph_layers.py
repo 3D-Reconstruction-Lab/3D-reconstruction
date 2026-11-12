@@ -112,6 +112,7 @@ class GConv(nn.Module):
 
         return aggregated + self_features + self.bias
 
+
 class GResBlock(nn.Module):
     """
     Graph Residual Block.
@@ -138,17 +139,16 @@ class GResBlock(nn.Module):
         self.relu = nn.ReLU()
         self.activation = activation
 
-        def forward(self, features):
-            x = self.conv1(features)
+    def forward(self, features):
+        x = self.conv1(features)
 
-            if self.activation:
-                x = self.relu(x)
+        if self.activation:
+            x = self.relu(x)
 
-            x = self.conv2(x)
+        x = self.conv2(x)
 
-            if self.activation:
-                x = self.relu(x)
+        if self.activation:
+            x = self.relu(x)
 
-            return (features + x) * 0.5
-
+        return (features + x) * 0.5
 
