@@ -1,7 +1,7 @@
 
 import torch
 import torch.nn as nn
-
+import torch.nn.functional as F
 
 class GUnpooling(nn.Module):
     """
@@ -216,3 +216,124 @@ class GBottleneck(nn.Module):
         x_out = self.conv2(x_hidden)
 
         return x_out, x_hidden
+
+
+class GProjection(nn.Module):
+    """
+    Projects 3D mesh vertices onto image feature maps
+    and samples image features at their projected locations.
+    """
+
+    def __init__(
+        self,
+        mesh_pos=(0.0, 0.0, -0.8),
+        camera_f=(248.0, 248.0),
+        camera_c=(111.5, 111.5)
+    ):
+        super().__init__()
+
+        # Camera parameters and mesh offset
+        self.register_buffer(
+            "mesh_pos",
+            torch.tensor(mesh_pos, dtype=torch.float32)
+        )
+
+        self.register_buffer(
+            "camera_f",
+            torch.tensor(camera_f, dtype=torch.float32)
+        )
+
+        self.register_buffer(
+            "camera_c",
+            torch.tensor(camera_c, dtype=torch.float32)
+        )
+
+    def forward(self, resolution, img_features, vertices):
+        """
+        Args:
+            resolution: (height, width) of input image
+            img_features: four feature maps from image encoder
+            vertices: (B, N, 3) mesh coordinates
+
+        Returns:
+            (B, N, 963) for the VGG feature configuration
+        """
+
+        if vertices.ndim != 3 or vertices.shape[-1] != 3:
+            raise ValueError("vertices must have shape (B, N, 3)")
+
+        if len(resolution) != 2:
+            raise ValueError("resolution must be (height, width)")
+
+        if len(img_features) != 4:
+            raise ValueError("Expected four image feature maps")
+
+        height, width = resolution
+
+        if height <= 1 or width <= 1:
+            raise ValueError("Image dimensions must be greater than 1")
+
+        batch_size = vertices.shape[0]
+
+        # Shift vertices into camera coordinate space
+        positions = vertices + self.mesh_pos
+
+        x = positions[..., 0]
+        y = positions[..., 1]
+        z = positions[..., 2]
+
+        # Calculate image-space coordinates
+        half_resolution = vertices.new_tensor([
+            (width - 1) / 2,
+            (height - 1) / 2
+        ])
+
+        camera_c_offset = self.camera_c - half_resolution
+
+        w = (
+            -self.camera_f[0] * (x / z)
+            + camera_c_offset[0]
+        )
+
+        h = (
+            self.camera_f[1] * (y / z)
+            + camera_c_offset[1]
+        )
+
+        # Normalize coordinates to [-1, 1]
+        w = torch.clamp(w / half_resolution[0], -1, 1)
+        h = torch.clamp(h / half_resolution[1], -1, 1)
+
+        sample_points = torch.stack([w, h], dim=-1)
+
+        # Sample image features at projected vertex locations
+        sampled_features = []
+
+        for feature_map in img_features:
+            if feature_map.ndim != 4:
+                raise ValueError(
+                    "Each feature map must have shape (B, C, H, W)"
+                )
+
+            if feature_map.shape[0] != batch_size:
+                raise ValueError("Feature-map batch size mismatch")
+
+            sampled = F.grid_sample(
+                feature_map,
+                sample_points.unsqueeze(1),
+                mode="bilinear",
+                padding_mode="zeros",
+                align_corners=False
+            )
+
+            sampled = sampled.squeeze(2).transpose(1, 2)
+
+            sampled_features.append(sampled)
+
+        # Combine original 3D coordinates with image features
+        output = torch.cat(
+            [vertices] + sampled_features,
+            dim=2
+        )
+
+        return output
