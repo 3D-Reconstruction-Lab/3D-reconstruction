@@ -101,6 +101,10 @@ def load_ellipsoid_topology(data_dir):
         convert_to_sparse_tensor(level[1])
         for level in metadata[1:4]
     ]    
+    edge_levels = [
+        np.asarray(level[1][0], dtype=np.int64)
+        for level in metadata[1:4]
+    ]
     unpool_levels = metadata[4]
 
     expected_vertices = [156, 618, 2466]
@@ -163,6 +167,10 @@ def load_ellipsoid_topology(data_dir):
         "connectivity_records": metadata[5],
         "neighbor_metadata": metadata[7],
         "adjacency_levels": adjacency_levels,
+        "initial_vertices": np.asarray(
+            metadata[0], dtype=np.float32
+        ),
+        "edge_levels": edge_levels,
     }
 
 if __name__ == "__main__":
