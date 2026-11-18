@@ -282,6 +282,8 @@ class GProjection(nn.Module):
         y = positions[..., 1]
         z = positions[..., 2]
 
+        z = torch.where(z >= 0, z.clamp(min=0.1), z.clamp(max=-0.1))  # 0.1 is a placeholder
+
         # Calculate image-space coordinates
         half_resolution = vertices.new_tensor([
             (width - 1) / 2,

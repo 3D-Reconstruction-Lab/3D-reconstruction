@@ -36,10 +36,16 @@ def chamfer_distance_loss(
         raise ValueError("Point sets cannot be empty")
 
     # Pairwise squared Euclidean distances
+    # distances = torch.cdist(
+    #     pred_vertices,
+    #     gt_points,
+    #     p=2
+    # ).square()
     distances = torch.cdist(
         pred_vertices,
         gt_points,
-        p=2
+        p=2,
+        compute_mode="donot_use_mm_for_euclid_dist"
     ).square()
 
     # Each predicted vertex finds its nearest GT point
