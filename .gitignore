@@ -232,3 +232,9 @@ __pycache__/
 *.pyc
 node_modules/.DS_Store
 .DS_Store
+
+# Backend runtime media (generated 3D meshes and uploaded images)
+backend/media/uploads/*
+!backend/media/uploads/.gitkeep
+backend/media/meshes/*
+!backend/media/meshes/.gitkeep
