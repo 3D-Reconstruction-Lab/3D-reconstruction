@@ -230,4 +230,5 @@ wandb/
 .env
 __pycache__/
 *.pyc
-node_modules/
+node_modules/.DS_Store
+.DS_Store
