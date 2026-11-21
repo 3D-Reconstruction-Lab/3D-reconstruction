@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Box, Sparkles, Network, Layers, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Box, Sparkles, Network, Layers, CheckCircle2, AlertCircle, Info } from 'lucide-react';
 
 import MeshViewer from './components/MeshViewer';
 import UploadPanel from './components/UploadPanel';
@@ -11,11 +11,11 @@ export default function App() {
   const [presets, setPresets] = useState([]);
   const [selectedPreset, setSelectedPreset] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
-  const [category, setCategory] = useState('chair');
+  const [category, setCategory] = useState('airplane');
 
   const [currentJob, setCurrentJob] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [activeStage, setActiveStage] = useState(3);
+  const [activeStage, setActiveStage] = useState(4);
   const [serverStatus, setServerStatus] = useState('checking'); // 'checking', 'connected', 'offline'
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -33,7 +33,7 @@ export default function App() {
         if (data && data.length > 0) {
           setSelectedPreset(data[0]);
           setCategory(data[0].category);
-          // Auto-trigger first preset so demo viewport is immediately populated!
+          // Auto-trigger first preset so demo viewport is immediately populated with live model inference
           triggerReconstruction(data[0].id, null, data[0].category);
         }
       })
@@ -46,10 +46,9 @@ export default function App() {
     setIsProcessing(true);
     setActiveStage(1);
 
-    // Staged animation feedback
-    const stageTimer1 = setTimeout(() => setActiveStage(2), 500);
-    const stageTimer2 = setTimeout(() => setActiveStage(3), 1000);
-    const stageTimer3 = setTimeout(() => setActiveStage(4), 1500);
+    const stageTimer1 = setTimeout(() => setActiveStage(2), 400);
+    const stageTimer2 = setTimeout(() => setActiveStage(3), 800);
+    const stageTimer3 = setTimeout(() => setActiveStage(4), 1200);
 
     try {
       const formData = new FormData();
@@ -66,7 +65,8 @@ export default function App() {
       });
 
       if (!response.ok) {
-        throw new Error('Reconstruction request failed');
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.detail || 'Reconstruction request failed');
       }
 
       const result = await response.json();
@@ -74,6 +74,7 @@ export default function App() {
       setServerStatus('connected');
     } catch (error) {
       console.error('Error during reconstruction:', error);
+      alert(`Reconstruction failed: ${error.message}`);
     } finally {
       clearTimeout(stageTimer1);
       clearTimeout(stageTimer2);
@@ -132,7 +133,7 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <span className="font-bold text-base tracking-tight text-white">Pixel2Mesh</span>
                 <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-blue-950 border border-blue-800 text-blue-300">
-                  ECCV 2018
+                  PyTorch Trained
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
@@ -155,7 +156,7 @@ export default function App() {
                 }`}
               />
               <span className="text-slate-300 font-mono text-[11px]">
-                {serverStatus === 'connected' ? 'FastAPI Online' : 'Backend Connecting'}
+                {serverStatus === 'connected' ? 'FastAPI Model Live' : 'Backend Connecting'}
               </span>
             </div>
 
@@ -172,12 +173,22 @@ export default function App() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col gap-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col gap-5">
+        {/* Model Training & Domain Notice Banner */}
+        <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-blue-950/30 border border-blue-800/40 text-xs text-blue-200/90 leading-relaxed">
+          <Info className="w-4 h-4 text-blue-400 flex-shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold text-blue-300">Dataset & Geometry Domain: </span>
+            The model is trained on ShapeNet <strong>airplane</strong> (02691156), <strong>car</strong> (02958343), and <strong>chair</strong> (03001627) for 20 epochs (best val CD: 0.000532). It performs best on clean, single centered objects on plain/white backgrounds, outputting smooth category-level geometry.
+          </div>
+        </div>
+
         {/* Responsive Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column (7 cols): Interactive 3D Viewer & Pipeline Stepper */}
           <div className="lg:col-span-7 flex flex-col gap-4">
             <MeshViewer
+              glbUrl={currentJob?.mesh?.glb_url}
               objUrl={currentJob?.mesh?.obj_url}
               vertexCount={currentJob?.mesh?.vertex_count ?? 2466}
               faceCount={currentJob?.mesh?.face_count ?? 4928}
@@ -206,6 +217,7 @@ export default function App() {
                 jobId={currentJob.job_id}
                 qualityReport={currentJob.quality_report}
                 meshData={currentJob.mesh}
+                inferenceTimeSec={currentJob.inference_time_sec}
                 isDemoMode={currentJob.is_demo_mode}
                 approvalStatus={currentJob.approval_status}
                 onUpdateStatus={handleUpdateStatus}
@@ -217,7 +229,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-slate-900 bg-slate-950 py-4 text-center text-xs text-slate-400">
-        3D Object Reconstruction from Images — Computer Vision & Generative AI Semester Project
+        Pixel2Mesh 3D Reconstruction — Single Image to Triangular Mesh (ECCV 2018)
       </footer>
 
       {/* Architecture Explainer Modal */}

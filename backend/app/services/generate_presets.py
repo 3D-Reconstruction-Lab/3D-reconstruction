@@ -1,41 +1,57 @@
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
-import numpy as np
+from PIL import Image, ImageDraw
 
 def create_preset_images(output_dir: Path):
     output_dir.mkdir(parents=True, exist_ok=True)
-    presets = [
-        {"id": "chair-modern", "name": "Eames Lounge Chair", "category": "chair", "color": (59, 130, 246), "symbol": "🪑"},
-        {"id": "airplane-jet", "name": "Commercial Jetliner", "category": "airplane", "color": (16, 185, 129), "symbol": "✈️"},
-        {"id": "car-sedan", "name": "Sports Sedan", "category": "car", "color": (239, 68, 68), "symbol": "🚗"},
-        {"id": "table-dining", "name": "Minimalist Dining Table", "category": "table", "color": (168, 85, 247), "symbol": "🪵"},
-    ]
+    size = 224
 
-    for p in presets:
-        img_path = output_dir / f"{p['id']}.png"
-        if not img_path.exists():
-            # Create a 400x400 high resolution clean render card
-            im = Image.new("RGB", (400, 400), color=(15, 23, 42))  # slate-900 background
-            draw = ImageDraw.Draw(im)
+    # 1. Airplane
+    img_plane = Image.new("RGB", (size, size), (255, 255, 255))
+    draw_p = ImageDraw.Draw(img_plane)
+    # Fuselage
+    draw_p.ellipse([100, 25, 124, 195], fill=(70, 80, 95))
+    # Wings
+    draw_p.polygon([(112, 75), (20, 125), (20, 140), (112, 115)], fill=(90, 100, 115))
+    draw_p.polygon([(112, 75), (204, 125), (204, 140), (112, 115)], fill=(60, 70, 85))
+    # Tail
+    draw_p.polygon([(112, 170), (65, 198), (65, 205), (112, 192)], fill=(90, 100, 115))
+    draw_p.polygon([(112, 170), (159, 198), (159, 205), (112, 192)], fill=(60, 70, 85))
+    # Cockpit windshield
+    draw_p.ellipse([105, 40, 119, 62], fill=(30, 40, 55))
+    img_plane.save(str(output_dir / "airplane-jet.png"))
 
-            # Draw subtle radial gradient / card border
-            r_color = p["color"]
-            draw.rectangle([10, 10, 390, 390], outline=(51, 65, 85), width=2)
-            
-            # Subtle accent glow in center
-            for r in range(120, 0, -5):
-                alpha = int(30 * (1 - r / 120))
-                glow = tuple(int(c * 0.3) for c in r_color)
-                draw.ellipse([200 - r, 180 - r, 200 + r, 180 + r], outline=glow, width=2)
+    # 2. Car (isometric/perspective side-front view)
+    img_car = Image.new("RGB", (size, size), (255, 255, 255))
+    draw_c = ImageDraw.Draw(img_car)
+    # Body lower chassis
+    draw_c.rounded_rectangle([30, 105, 194, 155], radius=10, fill=(180, 40, 40))
+    # Cabin roof
+    draw_c.polygon([(65, 105), (85, 65), (145, 65), (170, 105)], fill=(150, 30, 30))
+    # Windows
+    draw_c.polygon([(72, 102), (88, 70), (110, 70), (110, 102)], fill=(40, 60, 80))
+    draw_c.polygon([(115, 102), (115, 70), (142, 70), (163, 102)], fill=(40, 60, 80))
+    # Wheels
+    draw_c.ellipse([50, 140, 82, 172], fill=(30, 30, 35))
+    draw_c.ellipse([58, 148, 74, 164], fill=(180, 180, 190))
+    draw_c.ellipse([142, 140, 174, 172], fill=(30, 30, 35))
+    draw_c.ellipse([150, 148, 166, 164], fill=(180, 180, 190))
+    img_car.save(str(output_dir / "car-sedan.png"))
 
-            # Draw stylized category silhouette placeholder
-            draw.text((200, 180), p["name"][0], fill=p["color"], anchor="mm", font_size=72)
-            draw.text((200, 270), p["name"], fill=(241, 245, 249), anchor="mm", font_size=20)
-            draw.text((200, 305), f"Category: {p['category'].capitalize()}", fill=(148, 163, 184), anchor="mm", font_size=15)
-            draw.text((200, 340), "ShapeNet Core v2 Benchmark", fill=(100, 116, 139), anchor="mm", font_size=12)
+    # 3. Chair (perspective view)
+    img_chair = Image.new("RGB", (size, size), (255, 255, 255))
+    draw_ch = ImageDraw.Draw(img_chair)
+    # Backrest
+    draw_ch.rounded_rectangle([72, 35, 152, 110], radius=8, fill=(45, 55, 72))
+    # Seat
+    draw_ch.polygon([(62, 110), (162, 110), (175, 135), (49, 135)], fill=(60, 70, 90))
+    # 4 Legs
+    draw_ch.polygon([(52, 135), (58, 135), (46, 195), (40, 195)], fill=(160, 130, 90))
+    draw_ch.polygon([(172, 135), (166, 135), (178, 195), (184, 195)], fill=(160, 130, 90))
+    draw_ch.polygon([(70, 135), (75, 135), (68, 185), (63, 185)], fill=(120, 95, 65))
+    draw_ch.polygon([(154, 135), (149, 135), (156, 185), (161, 185)], fill=(120, 95, 65))
+    img_chair.save(str(output_dir / "chair-modern.png"))
 
-            im.save(str(img_path))
-            print(f"Created preset image: {img_path}")
+    print(f"Generated presets in {output_dir}")
 
 if __name__ == "__main__":
     from backend.app.core.config import settings

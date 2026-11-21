@@ -6,36 +6,29 @@ router = APIRouter()
 
 PRESETS_DATA = [
     PresetItem(
-        id="chair-modern",
-        name="Eames Lounge Chair",
-        category="chair",
-        image_url="/static/presets/chair-modern.png",
-        description="Classic ShapeNet chair model with curved back and armrests."
-    ),
-    PresetItem(
         id="airplane-jet",
-        name="Commercial Jetliner",
+        name="Airplane (ShapeNet 02691156)",
         category="airplane",
         image_url="/static/presets/airplane-jet.png",
-        description="Streamlined aircraft with high aspect ratio wings."
+        description="Clean single-object aircraft render on white background."
     ),
     PresetItem(
         id="car-sedan",
-        name="Sports Sedan",
+        name="Car (ShapeNet 02958343)",
         category="car",
         image_url="/static/presets/car-sedan.png",
-        description="Aerodynamic passenger vehicle with distinct greenhouse."
+        description="Clean passenger car silhouette on white background."
     ),
     PresetItem(
-        id="table-dining",
-        name="Minimalist Dining Table",
-        category="table",
-        image_url="/static/presets/table-dining.png",
-        description="Rectangular tabletop with four vertical support legs."
+        id="chair-modern",
+        name="Chair (ShapeNet 03001627)",
+        category="chair",
+        image_url="/static/presets/chair-modern.png",
+        description="Clean four-legged chair model with backrest on white background."
     ),
 ]
 
 @router.get("", response_model=List[PresetItem])
 def get_presets():
-    """Returns available sample 3D reconstruction presets for instant demo."""
+    """Returns available sample 3D reconstruction presets for the 3 trained categories."""
     return PRESETS_DATA

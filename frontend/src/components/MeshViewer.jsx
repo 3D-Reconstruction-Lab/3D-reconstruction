@@ -1,25 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
-import { RotateCw, Eye, Grid, Maximize2, RefreshCw, Box } from 'lucide-react';
+import { RotateCw, Eye, Grid, Maximize2, RefreshCw, Box, Layers } from 'lucide-react';
 
-export default function MeshViewer({ objUrl, vertexCount = 2466, faceCount = 4928, category = 'Object' }) {
+export default function MeshViewer({
+  glbUrl,
+  objUrl,
+  vertexCount = 2466,
+  faceCount = 4928,
+  category = 'Object',
+}) {
   const containerRef = useRef(null);
   const [wireframe, setWireframe] = useState(false);
-  const [renderMode, setRenderMode] = useState('shaded'); // 'shaded', 'normal', 'clay'
+  const [renderMode, setRenderMode] = useState('smooth'); // 'smooth', 'flat', 'normal', 'clay'
   const [autoRotate, setAutoRotate] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [loadingMesh, setLoadingMesh] = useState(false);
 
-  // Three.js instance references
+  // Three.js references
   const sceneRef = useRef(null);
   const cameraRef = useRef(null);
   const rendererRef = useRef(null);
   const controlsRef = useRef(null);
   const currentMeshGroupRef = useRef(null);
   const gridHelperRef = useRef(null);
-  const materialsRef = useRef({});
 
   useEffect(() => {
     const container = containerRef.current;
@@ -37,7 +43,7 @@ export default function MeshViewer({ objUrl, vertexCount = 2466, faceCount = 492
       0.1,
       1000
     );
-    camera.position.set(2.0, 1.6, 2.5);
+    camera.position.set(1.8, 1.4, 2.2);
     cameraRef.current = camera;
 
     // 3. Renderer setup
@@ -56,28 +62,28 @@ export default function MeshViewer({ objUrl, vertexCount = 2466, faceCount = 492
     controls.dampingFactor = 0.05;
     controls.autoRotate = autoRotate;
     controls.autoRotateSpeed = 2.0;
-    controls.maxPolarAngle = Math.PI / 2 + 0.1; // Don't flip under ground
+    controls.maxPolarAngle = Math.PI / 2 + 0.15;
     controlsRef.current = controls;
 
-    // 5. Lighting
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
+    // 5. Lighting (matching camera-space viewing)
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
     scene.add(ambientLight);
 
-    const dirLight1 = new THREE.DirectionalLight(0x60a5fa, 1.8); // Cool blue accent
-    dirLight1.position.set(5, 10, 7);
+    const dirLight1 = new THREE.DirectionalLight(0x60a5fa, 1.5);
+    dirLight1.position.set(4, 8, 6);
     scene.add(dirLight1);
 
-    const dirLight2 = new THREE.DirectionalLight(0xf472b6, 0.8); // Warm rim light
-    dirLight2.position.set(-5, -2, -5);
+    const dirLight2 = new THREE.DirectionalLight(0xf472b6, 0.7);
+    dirLight2.position.set(-4, -2, -4);
     scene.add(dirLight2);
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
-    keyLight.position.set(0, 8, -4);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.0);
+    keyLight.position.set(0, 6, -3);
     scene.add(keyLight);
 
-    // 6. Ground Grid & Shadow plane
+    // 6. Ground Grid
     const gridHelper = new THREE.GridHelper(4, 20, 0x3b82f6, 0x1e293b);
-    gridHelper.position.y = -0.75;
+    gridHelper.position.y = -0.7;
     scene.add(gridHelper);
     gridHelperRef.current = gridHelper;
 
@@ -101,7 +107,6 @@ export default function MeshViewer({ objUrl, vertexCount = 2466, faceCount = 492
     };
     window.addEventListener('resize', handleResize);
 
-    // Key shortcut: 'R' to reset camera, 'W' to toggle wireframe
     const handleKeyDown = (e) => {
       if (e.key === 'r' || e.key === 'R') {
         resetCamera();
@@ -122,7 +127,7 @@ export default function MeshViewer({ objUrl, vertexCount = 2466, faceCount = 492
     };
   }, []);
 
-  // Update autoRotate when state changes
+  // Update autoRotate
   useEffect(() => {
     if (controlsRef.current) {
       controlsRef.current.autoRotate = autoRotate;
@@ -136,77 +141,115 @@ export default function MeshViewer({ objUrl, vertexCount = 2466, faceCount = 492
     }
   }, [showGrid]);
 
-  // Load and swap OBJ whenever objUrl changes
-  useEffect(() => {
-    if (!objUrl || !sceneRef.current) return;
-    setLoadingMesh(true);
-
-    const loader = new OBJLoader();
-    loader.load(
-      objUrl,
-      (obj) => {
-        // Remove previous mesh
-        if (currentMeshGroupRef.current) {
-          sceneRef.current.remove(currentMeshGroupRef.current);
-        }
-
-        // Compute bounding box and center the mesh
-        const bbox = new THREE.Box3().setFromObject(obj);
-        const center = bbox.getCenter(new THREE.Vector3());
-        const size = bbox.getSize(new THREE.Vector3());
-        const maxDim = Math.max(size.x, size.y, size.z);
-        const scale = 1.3 / (maxDim || 1);
-
-        obj.position.sub(center.multiplyScalar(scale));
-        obj.scale.set(scale, scale, scale);
-
-        // Compute normals and apply material
-        obj.traverse((child) => {
-          if (child.isMesh) {
-            child.geometry.computeVertexNormals();
-            child.castShadow = true;
-            child.receiveShadow = true;
-            applyMeshMaterial(child, renderMode, wireframe);
-          }
-        });
-
-        sceneRef.current.add(obj);
-        currentMeshGroupRef.current = obj;
-        setLoadingMesh(false);
-      },
-      undefined,
-      (error) => {
-        console.error('Failed to load OBJ:', error);
-        setLoadingMesh(false);
-      }
-    );
-  }, [objUrl]);
-
-  // Helper to reapply materials on toggle
   const applyMeshMaterial = (mesh, mode, isWireframe) => {
     let mat;
     if (mode === 'normal') {
-      mat = new THREE.MeshNormalMaterial({ wireframe: isWireframe });
+      mat = new THREE.MeshNormalMaterial({
+        wireframe: isWireframe,
+        flatShading: false,
+      });
+    } else if (mode === 'flat') {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0x3b82f6,
+        roughness: 0.4,
+        metalness: 0.4,
+        flatShading: true,
+        wireframe: isWireframe,
+      });
     } else if (mode === 'clay') {
       mat = new THREE.MeshStandardMaterial({
         color: 0xe2e8f0,
         roughness: 0.6,
         metalness: 0.1,
+        flatShading: false,
         wireframe: isWireframe,
       });
     } else {
-      // Default Shaded Metallic Blue
+      // Default Smooth Shaded Metallic Blue
       mat = new THREE.MeshStandardMaterial({
         color: 0x3b82f6,
         roughness: 0.35,
-        metalness: 0.65,
+        metalness: 0.6,
+        flatShading: false,
         wireframe: isWireframe,
       });
     }
     mesh.material = mat;
   };
 
-  // Reapply material when wireframe or renderMode changes
+  const processLoadedObject = (object3D) => {
+    if (currentMeshGroupRef.current && sceneRef.current) {
+      sceneRef.current.remove(currentMeshGroupRef.current);
+    }
+
+    // Auto-fit bounds and center
+    const bbox = new THREE.Box3().setFromObject(object3D);
+    const center = bbox.getCenter(new THREE.Vector3());
+    const size = bbox.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const scale = 1.4 / (maxDim || 1);
+
+    object3D.position.sub(center.multiplyScalar(scale));
+    object3D.scale.set(scale, scale, scale);
+
+    object3D.traverse((child) => {
+      if (child.isMesh) {
+        child.geometry.computeVertexNormals();
+        child.castShadow = true;
+        child.receiveShadow = true;
+        applyMeshMaterial(child, renderMode, wireframe);
+      }
+    });
+
+    sceneRef.current.add(object3D);
+    currentMeshGroupRef.current = object3D;
+    setLoadingMesh(false);
+  };
+
+  // Load mesh whenever glbUrl or objUrl changes
+  useEffect(() => {
+    if (!sceneRef.current) return;
+
+    if (glbUrl) {
+      setLoadingMesh(true);
+      const loader = new GLTFLoader();
+      loader.load(
+        glbUrl,
+        (gltf) => {
+          processLoadedObject(gltf.scene);
+        },
+        undefined,
+        (err) => {
+          console.warn('GLTFLoader error, falling back to OBJLoader:', err);
+          if (objUrl) {
+            loadObjFallback(objUrl);
+          } else {
+            setLoadingMesh(false);
+          }
+        }
+      );
+    } else if (objUrl) {
+      loadObjFallback(objUrl);
+    }
+  }, [glbUrl, objUrl]);
+
+  const loadObjFallback = (url) => {
+    setLoadingMesh(true);
+    const loader = new OBJLoader();
+    loader.load(
+      url,
+      (obj) => {
+        processLoadedObject(obj);
+      },
+      undefined,
+      (error) => {
+        console.error('Failed to load OBJ fallback:', error);
+        setLoadingMesh(false);
+      }
+    );
+  };
+
+  // Reapply material on state changes
   useEffect(() => {
     if (currentMeshGroupRef.current) {
       currentMeshGroupRef.current.traverse((child) => {
@@ -219,7 +262,7 @@ export default function MeshViewer({ objUrl, vertexCount = 2466, faceCount = 492
 
   const resetCamera = () => {
     if (cameraRef.current && controlsRef.current) {
-      cameraRef.current.position.set(2.0, 1.6, 2.5);
+      cameraRef.current.position.set(1.8, 1.4, 2.2);
       controlsRef.current.target.set(0, 0, 0);
       controlsRef.current.update();
     }
@@ -269,12 +312,20 @@ export default function MeshViewer({ objUrl, vertexCount = 2466, faceCount = 492
 
           {/* Render Mode Selectors */}
           <button
-            onClick={() => setRenderMode('shaded')}
+            onClick={() => setRenderMode('smooth')}
             className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              renderMode === 'shaded' ? 'bg-slate-700 text-blue-300' : 'text-slate-400 hover:bg-slate-800'
+              renderMode === 'smooth' ? 'bg-slate-700 text-blue-300' : 'text-slate-400 hover:bg-slate-800'
             }`}
           >
-            Shaded
+            Smooth
+          </button>
+          <button
+            onClick={() => setRenderMode('flat')}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
+              renderMode === 'flat' ? 'bg-slate-700 text-cyan-300' : 'text-slate-400 hover:bg-slate-800'
+            }`}
+          >
+            Flat
           </button>
           <button
             onClick={() => setRenderMode('normal')}

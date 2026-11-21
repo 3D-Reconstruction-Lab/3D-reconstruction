@@ -2,7 +2,8 @@ import uuid
 import shutil
 from pathlib import Path
 from typing import Optional, List
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, BackgroundTasks
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status
+from PIL import Image
 
 from backend.app.core.config import settings
 from backend.app.models.schemas import (
@@ -13,53 +14,90 @@ from backend.app.services.reconstruction_service import reconstruction_service
 
 router = APIRouter()
 
-@router.post("", response_model=ReconstructionJobResponse)
+ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
+ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+
+@router.post("", response_model=ReconstructionJobResponse, status_code=status.HTTP_201_CREATED)
 async def create_reconstruction_job(
     file: Optional[UploadFile] = File(None),
     preset_id: Optional[str] = Form(None),
     object_category: str = Form("chair"),
 ):
     """
-    Submits an image for 3D reconstruction.
-    Accepts either an uploaded file (JPEG/PNG) or a preset_id from the demo catalog.
+    Submits a single 2D image for Pixel2Mesh 3D reconstruction.
+    Accepts an uploaded image file (JPEG, PNG, WebP <= 15MB) or a demo preset ID.
     """
     job_id = str(uuid.uuid4())
-    
+
     if preset_id:
         preset_image = settings.PRESETS_DIR / f"{preset_id}.png"
         if not preset_image.exists():
-            raise HTTPException(status_code=404, detail="Preset image not found")
-        # Determine category from preset
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Preset image '{preset_id}' not found."
+            )
         category = preset_id.split("-")[0] if "-" in preset_id else object_category
         target_path = preset_image
         image_url = f"/static/presets/{preset_id}.png"
     elif file is not None:
-        if file.content_type not in ["image/jpeg", "image/png", "image/webp"]:
-            raise HTTPException(status_code=400, detail="Invalid image MIME type. Only JPEG and PNG are supported.")
-        
-        # Save file to uploads directory
-        ext = Path(file.filename or "upload.png").suffix or ".png"
+        if file.content_type and file.content_type not in ALLOWED_MIME_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported file format '{file.content_type}'. Please upload JPEG, PNG, or WebP."
+            )
+
+        ext = Path(file.filename or "upload.png").suffix.lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            ext = ".png"
+
         saved_file_name = f"{job_id}{ext}"
         saved_file_path = settings.MEDIA_DIR / "uploads" / saved_file_name
-        
+
+        # Read file contents and check size limit
+        contents = await file.read()
+        if len(contents) > settings.MAX_IMAGE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"File exceeds maximum allowed size of {settings.MAX_IMAGE_SIZE_BYTES // (1024*1024)}MB."
+            )
+
         with saved_file_path.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-            
+            buffer.write(contents)
+
+        # Validate that PIL can open and decode the image
+        try:
+            with Image.open(saved_file_path) as img:
+                img.verify()
+        except Exception as e:
+            if saved_file_path.exists():
+                saved_file_path.unlink()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Uploaded file is not a valid or readable image: {e}"
+            )
+
         target_path = saved_file_path
         image_url = f"/media/uploads/{saved_file_name}"
         category = object_category
     else:
-        raise HTTPException(status_code=400, detail="Either an image file or preset_id must be provided.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Either an image file or a valid preset_id must be provided."
+        )
 
-    # Execute reconstruction
-    result = reconstruction_service.run_reconstruction(
-        image_path=target_path,
-        category=category,
-        job_id=job_id,
-        source_image_url=image_url,
-    )
-    
-    return result
+    try:
+        result = await reconstruction_service.run_reconstruction(
+            image_path=target_path,
+            category=category,
+            job_id=job_id,
+            source_image_url=image_url,
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Reconstruction failed: {str(e)}"
+        )
 
 @router.get("/{job_id}", response_model=ReconstructionJobResponse)
 def get_reconstruction_status(job_id: str):
