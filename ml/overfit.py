@@ -142,7 +142,10 @@ def main():
     ax[3].set_title("top view (x, z)"); ax[3].set_aspect("equal")
     fig.savefig(out_dir / "overfit_result.png", dpi=110, bbox_inches="tight")
 
-    write_obj(out_dir / "pred.obj", pred_cam, topology["stages"][2]["faces"])
+    from ml.inference import consistent_faces
+    template_v3 = model.unpooling[1](model.unpooling[0](model.init_vertices[None]))[0].cpu().numpy()
+    clean_faces = consistent_faces(template_v3, topology["stages"][2]["faces"])
+    write_obj(out_dir / "pred.obj", pred_cam, clean_faces)
     np.savetxt(out_dir / "gt_points.xyz", gt_cam)
     (out_dir / "history.json").write_text(json.dumps(history))
     print("saved to", out_dir)

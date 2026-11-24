@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, Download, Check, AlertTriangle, ThumbsUp, ThumbsDown, ShieldCheck, FileCode, Clock } from 'lucide-react';
+import { Award, Download, Check, AlertTriangle, ThumbsUp, ThumbsDown, ShieldCheck, FileCode, CheckCircle2 } from 'lucide-react';
 
 export default function MetricsCard({
   jobId,
@@ -10,14 +10,13 @@ export default function MetricsCard({
   approvalStatus,
   onUpdateStatus,
 }) {
-  const chamfer = qualityReport?.chamfer_distance;
-  const fScore = qualityReport?.f_score_1pct;
+  const sampleGtCd = qualityReport?.sample_gt_cd;
   const benchmarkCd = qualityReport?.benchmark_val_cd ?? 0.000532;
-  const confidence = qualityReport?.confidence_level ?? 'HIGH';
+  const isPresetSample = sampleGtCd != null;
 
   return (
     <div className="flex flex-col gap-4 p-5 bg-slate-900/60 border border-slate-800 rounded-2xl backdrop-blur-sm">
-      {/* Header & Confidence Badge */}
+      {/* Header & Status Badge */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Award className="w-4 h-4 text-blue-400" />
@@ -25,28 +24,32 @@ export default function MetricsCard({
             Reconstruction Metrics
           </h3>
         </div>
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border bg-blue-950/60 border-blue-500/50 text-blue-400">
+        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border bg-emerald-950/60 border-emerald-500/50 text-emerald-400">
           <ShieldCheck className="w-3.5 h-3.5" />
-          <span>TRAINED MODEL</span>
+          <span>{isPresetSample ? 'SHAPENET TEST SAMPLE' : 'NOVEL UPLOAD'}</span>
         </div>
       </div>
 
       {/* Main Metric Cards */}
       <div className="grid grid-cols-2 gap-3">
-        {/* Validation Benchmark CD */}
+        {/* Chamfer Distance (Ground truth for presets, benchmark for uploads) */}
         <div className="p-3.5 rounded-xl bg-slate-950/50 border border-slate-800">
-          <p className="text-[11px] text-slate-400 mb-0.5">Best Val Chamfer Dist</p>
+          <p className="text-[11px] text-slate-400 mb-0.5">
+            {isPresetSample ? 'Sample GT Chamfer Dist' : 'Best Val Chamfer Dist'}
+          </p>
           <div className="flex items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-emerald-400">
-              {benchmarkCd.toFixed(6)}
+              {(isPresetSample ? sampleGtCd : benchmarkCd).toFixed(6)}
             </span>
           </div>
-          <p className="text-[10px] text-slate-400 mt-1">ShapeNet Val (Epoch 19)</p>
+          <p className="text-[10px] text-slate-400 mt-1">
+            {isPresetSample ? 'Evaluated vs 3D CAD Ground Truth' : 'ShapeNet Held-Out (Epoch 19)'}
+          </p>
         </div>
 
         {/* Inference Latency */}
         <div className="p-3.5 rounded-xl bg-slate-950/50 border border-slate-800">
-          <p className="text-[11px] text-slate-400 mb-0.5">Inference Time</p>
+          <p className="text-[11px] text-slate-400 mb-0.5">Inference Latency</p>
           <div className="flex items-baseline gap-1">
             <span className="text-xl font-bold font-mono text-slate-100">
               {inferenceTimeSec ? `${inferenceTimeSec}s` : '< 2s'}

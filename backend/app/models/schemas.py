@@ -12,7 +12,8 @@ class QualityReport(BaseModel):
     f_score_1pct: Optional[float] = None
     confidence_level: Optional[str] = "HIGH"
     benchmark_val_cd: Optional[float] = 0.000532
-    note: Optional[str] = "Novel 2D image; GT 3D point cloud not available for real-time Chamfer distance. Displaying validation benchmark."
+    sample_gt_cd: Optional[float] = None
+    note: Optional[str] = None
 
 class PipelineStageInfo(BaseModel):
     stage: int
@@ -43,4 +44,5 @@ class PresetItem(BaseModel):
     name: str
     category: str
     image_url: str
+    gt_chamfer: float
     description: str

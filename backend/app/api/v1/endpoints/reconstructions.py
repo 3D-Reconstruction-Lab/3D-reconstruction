@@ -89,6 +89,7 @@ async def create_reconstruction_job(
         result = await reconstruction_service.run_reconstruction(
             image_path=target_path,
             category=category,
+            preset_id=preset_id,
             job_id=job_id,
             source_image_url=image_url,
         )
