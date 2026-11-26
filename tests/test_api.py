@@ -18,14 +18,9 @@ def _png_bytes(img: Image.Image) -> bytes:
 
 @pytest.fixture
 def with_framing():
-    """Temporarily provide calibrated framing stats if framing.json is not on disk."""
-    original = reconstruction_service.framing
-    if original is None:
-        reconstruction_service.framing = {"fraction": 0.65, "dx": 0.0, "dy": 0.0}
-    try:
-        yield
-    finally:
-        reconstruction_service.framing = original
+    """Ensure calibrated framing stats are loaded from ml/assets/framing.json."""
+    assert reconstruction_service.framing is not None
+    yield
 
 
 def test_upload_normalize_true_and_false(with_framing):
