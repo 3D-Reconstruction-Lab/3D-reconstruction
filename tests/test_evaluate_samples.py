@@ -1,5 +1,6 @@
 """Tests for ml/evaluate_samples.py using a synthetic ShapeNetP2M layout."""
 import csv
+import json
 import pickle
 from pathlib import Path
 
@@ -10,33 +11,30 @@ from PIL import Image, ImageDraw
 from ml.evaluate_samples import evaluate, train_py_chamfer_distance
 
 
-def _create_synthetic_shapenet(root: Path) -> Path:
+def _create_synthetic_shapenet(root: Path, count_per_cat: int = 3) -> Path:
     rng = np.random.default_rng(123)
     lines = []
-    samples = [
-        ("02691156", "plane_model_0001", "00"),
-        ("02958343", "car_model_0001", "05"),
-        ("03001627", "chair_model_0001", "12"),
-    ]
-    for cat, model_id, view in samples:
-        ren_dir = root / "ShapeNetP2M" / cat / model_id / "rendering"
-        ren_dir.mkdir(parents=True, exist_ok=True)
+    cats = ["02691156", "02958343", "03001627"]
+    for cat in cats:
+        for i in range(count_per_cat):
+            model_id = "e1e7f3843b1fb876f5156bb441883fa" if (cat == "02691156" and i == 0) else f"model_{cat}_{i:03d}"
+            view = "02" if (cat == "02691156" and i == 0) else f"{i:02d}"
+            ren_dir = root / "ShapeNetP2M" / cat / model_id / "rendering"
+            ren_dir.mkdir(parents=True, exist_ok=True)
 
-        # 137x137 RGBA render
-        img = Image.new("RGBA", (137, 137), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        draw.rectangle([40, 40, 96, 96], fill=(90, 100, 120, 255))
-        img.save(ren_dir / f"{view}.png")
+            img = Image.new("RGBA", (137, 137), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(img)
+            draw.rectangle([40, 40, 96, 96], fill=(90, 100, 120, 255))
+            img.save(ren_dir / f"{view}.png")
 
-        # (4500, 6) camera-space xyz + normals pickled with protocol 2 (latin1 compatible)
-        xyz = rng.uniform(-0.25, 0.25, size=(4500, 3)).astype(np.float32)
-        xyz[:, 2] -= 0.8
-        nrm = np.tile(np.array([[0.0, 1.0, 0.0]], dtype=np.float32), (4500, 1))
-        dat = np.concatenate([xyz, nrm], axis=1)
-        with (ren_dir / f"{view}.dat").open("wb") as f:
-            pickle.dump(dat, f, protocol=4)
+            xyz = rng.uniform(-0.25, 0.25, size=(4500, 3)).astype(np.float32)
+            xyz[:, 2] -= 0.8
+            nrm = np.tile(np.array([[0.0, 1.0, 0.0]], dtype=np.float32), (4500, 1))
+            dat = np.concatenate([xyz, nrm], axis=1)
+            with (ren_dir / f"{view}.dat").open("wb") as f:
+                pickle.dump(dat, f, protocol=4)
 
-        lines.append(f"Data/ShapeNetP2M/{cat}/{model_id}/rendering/{view}.dat\n")
+            lines.append(f"Data/ShapeNetP2M/{cat}/{model_id}/rendering/{view}.dat\n")
 
     (root / "test_subset.txt").write_text("".join(lines), encoding="utf-8")
     return root
@@ -46,12 +44,11 @@ def test_chamfer_formula_exact():
     a = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=np.float32)
     b = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]], dtype=np.float32)
     assert train_py_chamfer_distance(a, a) == pytest.approx(0.0, abs=1e-7)
-    # a->b: (0 + 1)/2 = 0.5; b->a: (0 + 1)/2 = 0.5; sum = 1.0
     assert train_py_chamfer_distance(a, b) == pytest.approx(1.0, abs=1e-6)
 
 
 def test_evaluate_samples_end_to_end(tmp_path):
-    data_root = _create_synthetic_shapenet(tmp_path / "data")
+    data_root = _create_synthetic_shapenet(tmp_path / "data", count_per_cat=3)
     out_dir = tmp_path / "eval_out"
 
     rows = evaluate(
@@ -62,14 +59,24 @@ def test_evaluate_samples_end_to_end(tmp_path):
         out_dir=out_dir,
         num_samples=3,
         seed=42,
+        exclude_val=True,
+        val_samples=3,
+        inspect_model="e1e7f384",
+        inspect_view="02",
     )
 
     assert len(rows) == 3
     assert {r["category_id"] for r in rows} == {"02691156", "02958343", "03001627"}
 
-    csv_path = out_dir / "metrics.csv"
-    assert csv_path.exists()
-    with csv_path.open("r", encoding="utf-8") as f:
+    assert (out_dir / "val_240_ids.csv").exists()
+    overlap = json.loads((out_dir / "eval_overlap_check.json").read_text(encoding="utf-8"))
+    assert overlap["exact_sample_overlap_count"] == 0
+
+    assert (out_dir / "outlier_e1e7f384_02.png").exists()
+    assert (out_dir / "outlier_e1e7f384_02.json").exists()
+    assert (out_dir / "summary_by_category.csv").exists()
+
+    with (out_dir / "metrics.csv").open("r", encoding="utf-8") as f:
         parsed = list(csv.DictReader(f))
     assert len(parsed) == 3
 
@@ -77,7 +84,7 @@ def test_evaluate_samples_end_to_end(tmp_path):
         tag = r["sample_tag"]
         assert r["prep_max_diff"] == 0.0
         assert r["raw_cd_4096"] > 0.0
-        assert r["latency_sec"] > 0.0
+        assert 0.0 <= r["raw_f_score_0.01_pct"] <= 100.0
         assert (out_dir / f"{tag}_raw.obj").exists()
         assert (out_dir / f"{tag}_raw.glb").exists()
         assert (out_dir / f"{tag}_smoothed.obj").exists()
