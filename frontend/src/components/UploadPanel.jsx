@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Upload, Sparkles, Image as ImageIcon, CheckCircle2 } from 'lucide-react';
+import { Upload, Sparkles, Image as ImageIcon, CheckCircle2, AlertCircle } from 'lucide-react';
 
 export default function UploadPanel({
   presets = [],
@@ -9,6 +9,9 @@ export default function UploadPanel({
   onFileChange,
   category,
   onCategoryChange,
+  normalize = true,
+  onNormalizeChange,
+  errorMessage,
   onSubmit,
   isProcessing,
 }) {
@@ -142,6 +145,35 @@ export default function UploadPanel({
             </>
           )}
         </div>
+
+        {errorMessage && (
+          <div className="mt-2.5 flex items-start gap-2 p-2.5 rounded-xl bg-red-950/50 border border-red-500/40 text-xs text-red-200">
+            <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Auto-frame toggle */}
+      <div className="flex items-start justify-between gap-3 p-3 rounded-xl bg-slate-950/40 border border-slate-800/80">
+        <div>
+          <label
+            htmlFor="auto-frame-toggle"
+            className="text-xs font-medium text-slate-200 cursor-pointer block"
+          >
+            Auto-frame photo
+          </label>
+          <p className="text-[11px] text-slate-400 mt-0.5">
+            Crops, centers and rescales the object to match the training images. Needs a plain background.
+          </p>
+        </div>
+        <input
+          id="auto-frame-toggle"
+          type="checkbox"
+          checked={normalize}
+          onChange={(e) => onNormalizeChange && onNormalizeChange(e.target.checked)}
+          className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 text-blue-600 focus:ring-blue-500 cursor-pointer flex-shrink-0"
+        />
       </div>
 
       {/* Section 3: Object Category Selection & Action Button */}

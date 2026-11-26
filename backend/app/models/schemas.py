@@ -21,11 +21,21 @@ class PipelineStageInfo(BaseModel):
     vertices: int
     description: str
 
+class NormalizationInfo(BaseModel):
+    available: bool
+    applied: bool
+    reason: Optional[str] = None
+    warnings: List[str] = Field(default_factory=list)
+    bbox: Optional[List[int]] = None
+    scale: Optional[float] = None
+
 class ReconstructionJobResponse(BaseModel):
     job_id: str
     status: str  # PROCESSING, READY, FLAGGED_LOW_QUALITY, FAILED
     object_category: str
     source_image_url: Optional[str] = None
+    model_input_url: Optional[str] = None
+    normalization: Optional[NormalizationInfo] = None
     mesh: Optional[MeshMetadata] = None
     quality_report: Optional[QualityReport] = None
     pipeline_stages: Optional[List[PipelineStageInfo]] = None

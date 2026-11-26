@@ -12,6 +12,8 @@ export default function App() {
   const [selectedPreset, setSelectedPreset] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
   const [category, setCategory] = useState('airplane');
+  const [normalize, setNormalize] = useState(true);
+  const [errorMessage, setErrorMessage] = useState(null);
 
   const [currentJob, setCurrentJob] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -42,8 +44,9 @@ export default function App() {
       });
   }, []);
 
-  const triggerReconstruction = async (presetId, file, cat) => {
+  const triggerReconstruction = async (presetId, file, cat, normFlag = normalize) => {
     setIsProcessing(true);
+    setErrorMessage(null);
     setActiveStage(1);
 
     const stageTimer1 = setTimeout(() => setActiveStage(2), 400);
@@ -58,6 +61,7 @@ export default function App() {
         formData.append('preset_id', presetId);
       }
       formData.append('object_category', cat || category);
+      formData.append('normalize', String(normFlag));
 
       const response = await fetch('/api/v1/reconstructions', {
         method: 'POST',
@@ -74,7 +78,7 @@ export default function App() {
       setServerStatus('connected');
     } catch (error) {
       console.error('Error during reconstruction:', error);
-      alert(`Reconstruction failed: ${error.message}`);
+      setErrorMessage(error.message || 'Reconstruction failed');
     } finally {
       clearTimeout(stageTimer1);
       clearTimeout(stageTimer2);
@@ -87,19 +91,21 @@ export default function App() {
   const handleSelectPreset = (preset) => {
     setSelectedPreset(preset);
     setSelectedFile(null);
+    setErrorMessage(null);
     setCategory(preset.category);
   };
 
   const handleFileChange = (file) => {
     setSelectedFile(file);
     setSelectedPreset(null);
+    setErrorMessage(null);
   };
 
   const handleSubmit = () => {
     if (selectedFile) {
-      triggerReconstruction(null, selectedFile, category);
+      triggerReconstruction(null, selectedFile, category, normalize);
     } else if (selectedPreset) {
-      triggerReconstruction(selectedPreset.id, null, selectedPreset.category);
+      triggerReconstruction(selectedPreset.id, null, selectedPreset.category, normalize);
     }
   };
 
@@ -195,6 +201,55 @@ export default function App() {
               category={currentJob?.object_category ?? category}
             />
 
+            {/* Model Input Preview & Auto-Framing Status */}
+            {currentJob?.model_input_url && (
+              <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 backdrop-blur-sm flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                    Model Input Comparison
+                  </span>
+                  {currentJob.normalization && !currentJob.normalization.applied && (
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      Auto-framing skipped: {currentJob.normalization.reason || 'disabled'}
+                    </span>
+                  )}
+                  {currentJob.normalization?.applied && (
+                    <span className="text-[11px] text-emerald-400 font-mono">
+                      Auto-framed (scale {currentJob.normalization.scale?.toFixed(2)}x)
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-start gap-4">
+                  {currentJob.normalization?.applied && currentJob.source_image_url && (
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-[11px] text-slate-400">Your photo</span>
+                      <img
+                        src={currentJob.source_image_url}
+                        alt="Your photo"
+                        className="w-28 h-28 object-contain rounded-xl border border-slate-700 bg-slate-950"
+                      />
+                    </div>
+                  )}
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] text-slate-400">Model input (224x224)</span>
+                    <img
+                      src={currentJob.model_input_url}
+                      alt="Model input 224x224"
+                      className="w-28 h-28 object-contain rounded-xl border border-slate-700 bg-white"
+                    />
+                  </div>
+                </div>
+
+                {currentJob.normalization?.warnings?.length > 0 && (
+                  <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200">
+                    <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                    <span>{currentJob.normalization.warnings.join(' ')}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
             <PipelineStepper activeStage={activeStage} isProcessing={isProcessing} />
           </div>
 
@@ -208,6 +263,9 @@ export default function App() {
               onFileChange={handleFileChange}
               category={category}
               onCategoryChange={setCategory}
+              normalize={normalize}
+              onNormalizeChange={setNormalize}
+              errorMessage={errorMessage}
               onSubmit={handleSubmit}
               isProcessing={isProcessing}
             />

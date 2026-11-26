@@ -11,6 +11,7 @@ from backend.app.models.schemas import (
     JobStatusUpdate,
 )
 from backend.app.services.reconstruction_service import reconstruction_service
+from ml.framing import FramingError
 
 router = APIRouter()
 
@@ -22,6 +23,7 @@ async def create_reconstruction_job(
     file: Optional[UploadFile] = File(None),
     preset_id: Optional[str] = Form(None),
     object_category: str = Form("chair"),
+    normalize: bool = Form(True),
 ):
     """
     Submits a single 2D image for Pixel2Mesh 3D reconstruction.
@@ -92,8 +94,14 @@ async def create_reconstruction_job(
             preset_id=preset_id,
             job_id=job_id,
             source_image_url=image_url,
+            normalize=normalize,
         )
         return result
+    except FramingError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e)
+        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

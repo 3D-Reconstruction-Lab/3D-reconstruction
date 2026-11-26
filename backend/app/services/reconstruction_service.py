@@ -1,15 +1,21 @@
-import uuid
+import logging
 import time
+import uuid
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
+
 import numpy as np
 import trimesh
 from PIL import Image
+from skimage import transform as sk_transform
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.core.config import settings
 from backend.app.services.mesh_export import export_mesh_files
+from ml.framing import FramingError, load_framing, normalize_photo
 from ml.inference import P2MPredictor
+
+logger = logging.getLogger(__name__)
 
 # Ground-truth Chamfer distances for the official ShapeNet test benchmark presets
 PRESET_GT_MAP = {
@@ -18,11 +24,28 @@ PRESET_GT_MAP = {
     "chair-modern": 0.000512,
 }
 
+
+def _render_unnormalized_224(image: Image.Image, size: int = 224) -> Image.Image:
+    """Replicate P2MPredictor.preprocess visual steps (composite on white, pad square, resize 224x224)."""
+    img = np.asarray(image.convert("RGBA"), dtype=np.float32) / 255.0
+    alpha = img[..., 3:4]
+    rgb = img[..., :3] * alpha + (1.0 - alpha)
+    h, w = rgb.shape[:2]
+    s = max(h, w)
+    canvas = np.ones((s, s, 3), dtype=np.float32)
+    y0, x0 = (s - h) // 2, (s - w) // 2
+    canvas[y0 : y0 + h, x0 : x0 + w] = rgb
+    out = sk_transform.resize(canvas, (size, size), anti_aliasing=True)
+    return Image.fromarray(np.clip(out * 255.0, 0, 255).astype(np.uint8), mode="RGB")
+
+
 class ReconstructionService:
     def __init__(self):
         self.predictor: Optional[P2MPredictor] = None
+        self.framing: Optional[dict] = None
         self.jobs_db: Dict[str, Dict[str, Any]] = {}
         self._init_predictor()
+        self._init_framing()
 
     def _init_predictor(self):
         weights_path = settings.DEFAULT_WEIGHTS_PATH
@@ -49,6 +72,19 @@ class ReconstructionService:
         )
         print(f"[P2M Service] P2MPredictor initialized successfully on device: {self.predictor.device}")
 
+    def _init_framing(self):
+        self.framing = load_framing(settings.FRAMING_PATH)
+        if self.framing is None:
+            msg = (
+                f"[P2M Service] WARNING: Framing calibration file not found at {settings.FRAMING_PATH}. "
+                "Input auto-framing normalization is disabled (normalization.available = false). "
+                "Run ml/calibrate_framing.py to generate it."
+            )
+            logger.warning(msg)
+            print(msg)
+        else:
+            print(f"[P2M Service] Framing calibration loaded from {settings.FRAMING_PATH} (fraction={self.framing.get('fraction'):.3f})")
+
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
         return self.jobs_db.get(job_id)
 
@@ -60,9 +96,70 @@ class ReconstructionService:
             return self.jobs_db[job_id]
         return None
 
-    def _predict_sync(self, img_pil: Image.Image):
-        """Synchronous inference call executed in threadpool."""
-        return self.predictor.predict(img_pil)
+    def _process_and_predict_sync(
+        self,
+        image_path: Path,
+        preset_id: Optional[str],
+        normalize: bool,
+    ):
+        """Run optional auto-framing normalization and Pixel2Mesh prediction in a worker thread."""
+        img_pil = Image.open(image_path)
+        framing_available = self.framing is not None
+
+        if preset_id:
+            norm_info = {
+                "available": framing_available,
+                "applied": False,
+                "reason": "in-distribution render",
+                "warnings": [],
+                "bbox": None,
+                "scale": None,
+            }
+            model_input_img = _render_unnormalized_224(img_pil, size=224)
+            predict_input = img_pil
+        elif not framing_available:
+            norm_info = {
+                "available": False,
+                "applied": False,
+                "reason": "framing calibration not available",
+                "warnings": [],
+                "bbox": None,
+                "scale": None,
+            }
+            model_input_img = _render_unnormalized_224(img_pil, size=224)
+            predict_input = img_pil
+        elif not normalize or not settings.NORMALIZE_UPLOADS:
+            norm_info = {
+                "available": True,
+                "applied": False,
+                "reason": "disabled by user" if not normalize else "disabled by server config",
+                "warnings": [],
+                "bbox": None,
+                "scale": None,
+            }
+            model_input_img = _render_unnormalized_224(img_pil, size=224)
+            predict_input = img_pil
+        else:
+            norm_img, info = normalize_photo(
+                img_pil,
+                self.framing,
+                size=224,
+                bg_threshold=settings.FRAMING_BG_THRESHOLD,
+                use_rembg=settings.USE_REMBG,
+            )
+            norm_info = {
+                "available": True,
+                "applied": True,
+                "reason": None,
+                "warnings": info["warnings"],
+                "bbox": info["bbox"],
+                "scale": info["scale"],
+            }
+            model_input_img = norm_img
+            predict_input = norm_img
+
+        raw_verts, faces = self.predictor.predict(predict_input)
+        return raw_verts, faces, model_input_img, norm_info
 
     async def run_reconstruction(
         self,
@@ -71,6 +168,7 @@ class ReconstructionService:
         preset_id: Optional[str] = None,
         job_id: Optional[str] = None,
         source_image_url: Optional[str] = None,
+        normalize: bool = True,
     ) -> Dict[str, Any]:
         if self.predictor is None:
             raise RuntimeError("P2MPredictor is not initialized.")
@@ -81,14 +179,21 @@ class ReconstructionService:
 
         start_time = time.time()
 
-        # Load image
-        img_pil = Image.open(image_path)
-
-        # Run model inference in threadpool (returns raw verts and pre-corrected consistent faces)
-        raw_verts, faces = await run_in_threadpool(self._predict_sync, img_pil)
+        # Run normalization + model inference in threadpool so event loop isn't blocked
+        raw_verts, faces, model_input_img, norm_info = await run_in_threadpool(
+            self._process_and_predict_sync,
+            image_path,
+            preset_id,
+            normalize,
+        )
 
         if not np.all(np.isfinite(raw_verts)):
             raise ValueError("Model generated non-finite vertex coordinates.")
+
+        # Save the exact 224x224 image fed to the model
+        model_input_path = job_dir / "model_input.png"
+        model_input_img.save(str(model_input_path))
+        model_input_url = f"/media/meshes/{job_id}/model_input.png"
 
         # Create trimesh for visual export with gentle Taubin smoothing (3 iters, no volume loss)
         mesh = trimesh.Trimesh(raw_verts.copy(), faces, process=False)
@@ -111,6 +216,8 @@ class ReconstructionService:
             "status": "READY",
             "object_category": category,
             "source_image_url": source_image_url or f"/media/uploads/{image_path.name}",
+            "model_input_url": model_input_url,
+            "normalization": norm_info,
             "mesh": {
                 "obj_url": f"/media/meshes/{job_id}/mesh.obj",
                 "glb_url": f"/media/meshes/{job_id}/mesh.glb" if exported["glb_path"] else None,
@@ -138,5 +245,6 @@ class ReconstructionService:
 
         self.jobs_db[job_id] = job_data
         return job_data
+
 
 reconstruction_service = ReconstructionService()
