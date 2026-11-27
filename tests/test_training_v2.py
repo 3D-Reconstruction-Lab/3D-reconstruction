@@ -13,9 +13,11 @@ from ml.models.p2m_model import P2MModel
 from ml.models.vgg_encoder import VGG16P2M, VGG16PretrainedP2M
 from ml.train import (
     build_optimizer,
+    forward_with_amp,
     restore_rng_state,
     save_inference_checkpoint,
     save_resumable_checkpoint,
+    validate,
 )
 
 ELLIPSOID_DIR = Path("ml/assets/ellipsoid")
@@ -199,3 +201,63 @@ def test_10_v1_checkpoint_still_loads_and_predicts():
             assert verts.shape == (2466, 3)
             assert faces.shape == (4928, 3)
             assert np.all(np.isfinite(verts))
+
+
+def test_11_amp_forward_backward_fp32_loss_and_scaler_checkpoint(tmp_path):
+    topo = load_ellipsoid_topology(ELLIPSOID_DIR)
+    model = P2MModel(topo, encoder_type="vgg16_pretrained", pretrained_encoder=False)
+    loss_fn = P2MLoss(topo)
+    opt = build_optimizer(model, "vgg16_pretrained", backbone_lr=3e-5, adapter_lr=1e-4, head_lr=1e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=5)
+    scaler = torch.amp.GradScaler("cpu", enabled=False)
+
+    img = torch.randn(1, 3, 224, 224)
+    pts = torch.randn(1, 128, 3)
+    nrm = torch.randn(1, 128, 3)
+
+    # AMP forward + explicit FP32 graph/P2MLoss/Chamfer
+    out_fp32 = forward_with_amp(model, img, torch.device("cpu"), use_amp=True)
+    assert all(t.dtype == torch.float32 for t in out_fp32["pred_coord"])
+    assert all(t.dtype == torch.float32 for t in out_fp32["pred_coord_before_deform"])
+
+    losses = loss_fn(out_fp32, pts.float(), nrm.float())
+    assert losses["total"].dtype == torch.float32
+    assert losses["chamfer"].dtype == torch.float32
+
+    opt.zero_grad(set_to_none=True)
+    scaler.scale(losses["total"]).backward()
+    scaler.unscale_(opt)
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+    scaler.step(opt)
+    scaler.update()
+    sched.step()
+
+    # Validate in FP32 with AMP enabled
+    loader = [{"image": img, "points": pts, "normals": nrm}]
+    val_loss, val_cd = validate(model, loss_fn, loader, torch.device("cpu"), use_amp=True)
+    assert isinstance(val_loss, float) and np.isfinite(val_loss)
+    assert isinstance(val_cd, float) and np.isfinite(val_cd)
+
+    # Save & restore GradScaler state in resumable checkpoint
+    ckpt_path = tmp_path / "amp_last.pt"
+    save_resumable_checkpoint(
+        ckpt_path,
+        model=model,
+        optimizer=opt,
+        scheduler=sched,
+        epoch=1,
+        step=1,
+        best=val_cd,
+        epochs_no_improve=0,
+        encoder_type="vgg16_pretrained",
+        pretrained_encoder=False,
+        config={"amp": True},
+        split_manifest_hash="hash123",
+        scaler=scaler,
+    )
+    loaded = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    assert "scaler" in loaded and loaded["scaler"] is not None
+    scaler2 = torch.amp.GradScaler("cpu", enabled=False)
+    scaler2.load_state_dict(loaded["scaler"])
+    assert scaler2.state_dict() == scaler.state_dict()
+

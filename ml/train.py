@@ -116,6 +116,7 @@ def save_resumable_checkpoint(
     pretrained_encoder: bool,
     config: dict,
     split_manifest_hash: str,
+    scaler=None,
 ):
     tmp = path.parent / (path.name + ".tmp")
     torch.save(
@@ -123,6 +124,7 @@ def save_resumable_checkpoint(
             "model": dense_state(model),
             "optimizer": optimizer.state_dict(),
             "scheduler": scheduler.state_dict() if scheduler is not None else None,
+            "scaler": scaler.state_dict() if scaler is not None else None,
             "epoch": epoch,
             "step": step,
             "best": best,
@@ -152,14 +154,58 @@ def save_inference_checkpoint(path: Path, model: P2MModel, encoder_type: str):
     tmp.replace(path)
 
 
+def forward_with_amp(model: P2MModel, img: torch.Tensor, device: torch.device, use_amp: bool = False) -> dict:
+    """Run VGG encoder under autocast when AMP is enabled, keeping graph ops and outputs in FP32."""
+    if not use_amp:
+        return model(img)
+
+    if img.ndim != 4 or img.shape[1] != 3:
+        raise ValueError("Expected image input with shape (B, 3, H, W)")
+    if img.shape[-2:] != (224, 224):
+        raise ValueError("Pixel2Mesh encoder currently expects 224x224 images")
+
+    amp_dtype = torch.float16 if device.type == "cuda" else torch.bfloat16
+    with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=True):
+        img_feats = model.encoder(img)
+    img_feats = [f.float() for f in img_feats]
+
+    batch_size = img.shape[0]
+    resolution = img.shape[-2:]
+    init_pts = model.init_vertices.unsqueeze(0).expand(batch_size, -1, -1)
+
+    x = model.projection(resolution, img_feats, init_pts)
+    x1, x_hidden = model.gcns[0](x)
+    x1_up = model.unpooling[0](x1)
+
+    x = model.projection(resolution, img_feats, x1)
+    x = torch.cat([x, x_hidden], dim=2)
+    x = model.unpooling[0](x)
+    x2, x_hidden = model.gcns[1](x)
+    x2_up = model.unpooling[1](x2)
+
+    x = model.projection(resolution, img_feats, x2)
+    x = torch.cat([x, x_hidden], dim=2)
+    x = model.unpooling[1](x)
+    x3, _ = model.gcns[2](x)
+    if model.gconv_activation:
+        x3 = torch.nn.functional.relu(x3)
+    x3 = model.final_gconv(x3)
+
+    return {
+        "pred_coord": [x1, x2, x3],
+        "pred_coord_before_deform": [init_pts, x1_up, x2_up],
+    }
+
+
 @torch.no_grad()
-def validate(model, loss_fn, loader, device):
+def validate(model, loss_fn, loader, device, use_amp: bool = False):
     model.eval()
     total, cd, n = 0.0, 0.0, 0
     for b in loader:
-        img = b["image"].to(device)
-        pts, nrm = b["points"].to(device), b["normals"].to(device)
-        out = model(img)
+        img = b["image"].to(device, non_blocking=(device.type == "cuda"))
+        pts = b["points"].to(device, non_blocking=(device.type == "cuda")).float()
+        nrm = b["normals"].to(device, non_blocking=(device.type == "cuda")).float()
+        out = forward_with_amp(model, img, device, use_amp=use_amp)
         total += loss_fn(out, pts, nrm)["total"].item() * len(img)
         d = torch.cdist(out["pred_coord"][2], pts,
                         compute_mode="donot_use_mm_for_euclid_dist").square()
@@ -199,6 +245,8 @@ def main():
                     help="Split train_subset.txt by CAD model ID (keeps test_subset.txt untouched)")
     ap.add_argument("--val-fraction", type=float, default=0.1)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--amp", action="store_true", help="Enable FP16 mixed precision on CUDA (FP32 loss/Chamfer)")
+    ap.add_argument("--grad-clip", type=float, default=0.0, help="Max gradient norm (0 = disabled)")
     args = ap.parse_args()
 
     random.seed(args.seed)
@@ -239,11 +287,13 @@ def main():
         val_idx = np.random.RandomState(0).permutation(len(val_ds))[: args.val_samples].tolist()
         val_ds = Subset(val_ds, val_idx)
 
+    use_cuda = device.type == "cuda"
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True,
-                              num_workers=args.workers, drop_last=True, pin_memory=True,
+                              num_workers=args.workers, drop_last=True, pin_memory=use_cuda,
                               persistent_workers=args.workers > 0)
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False,
-                            num_workers=args.workers)
+                            num_workers=args.workers, pin_memory=use_cuda,
+                            persistent_workers=args.workers > 0)
     print(f"{len(train_ds)} train samples, {len(val_ds)} val samples, "
           f"{len(train_loader)} steps/epoch", flush=True)
 
@@ -268,6 +318,8 @@ def main():
         if args.scheduler == "cosine"
         else None
     )
+    use_amp = bool(args.amp)
+    scaler = torch.amp.GradScaler(device.type, enabled=(use_amp and device.type == "cuda"))
 
     epoch, step, best, epochs_no_improve = 0, 0, float("inf"), 0
     last = ckpt_dir / "last.pt"
@@ -278,6 +330,8 @@ def main():
         optimizer.load_state_dict(state["optimizer"])
         if scheduler is not None and state.get("scheduler") is not None:
             scheduler.load_state_dict(state["scheduler"])
+        if state.get("scaler") is not None:
+            scaler.load_state_dict(state["scaler"])
         epoch = state["epoch"]
         step = state["step"]
         best = state["best"]
@@ -314,15 +368,20 @@ def main():
         model.train()
         run_loss, run_n, tick = 0.0, 0, time.time()
         for b in train_loader:
-            img = b["image"].to(device, non_blocking=True)
-            pts = b["points"].to(device, non_blocking=True)
-            nrm = b["normals"].to(device, non_blocking=True)
-            losses = loss_fn(model(img), pts, nrm)
+            img = b["image"].to(device, non_blocking=use_cuda)
+            pts = b["points"].to(device, non_blocking=use_cuda).float()
+            nrm = b["normals"].to(device, non_blocking=use_cuda).float()
+            out = forward_with_amp(model, img, device, use_amp=use_amp)
+            losses = loss_fn(out, pts, nrm)
             if not torch.isfinite(losses["total"]):
                 raise RuntimeError(f"non-finite loss at step {step}; last.pt is still safe")
             optimizer.zero_grad(set_to_none=True)
-            losses["total"].backward()
-            optimizer.step()
+            scaler.scale(losses["total"]).backward()
+            if args.grad_clip > 0:
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+            scaler.step(optimizer)
+            scaler.update()
             step += 1
             run_loss += losses["total"].item()
             run_n += 1
@@ -339,7 +398,7 @@ def main():
                   f"preserving last epoch-boundary checkpoint at epoch {epoch}.", flush=True)
             break
 
-        val_loss, val_cd = validate(model, loss_fn, val_loader, device)
+        val_loss, val_cd = validate(model, loss_fn, val_loader, device, use_amp=use_amp)
         epoch += 1
         if scheduler is not None:
             scheduler.step()
@@ -351,6 +410,7 @@ def main():
                 ckpt_dir / "best.pt", model, optimizer, scheduler,
                 epoch, step, best, epochs_no_improve,
                 args.encoder, pretrained_encoder, config_dict, split_manifest_hash,
+                scaler=scaler,
             )
             save_inference_checkpoint(ckpt_dir / "best_inference.pt", model, args.encoder)
         else:
@@ -360,6 +420,7 @@ def main():
             ckpt_dir / "last.pt", model, optimizer, scheduler,
             epoch, step, best, epochs_no_improve,
             args.encoder, pretrained_encoder, config_dict, split_manifest_hash,
+            scaler=scaler,
         )
 
         cur_lr = optimizer.param_groups[-1]["lr"]
