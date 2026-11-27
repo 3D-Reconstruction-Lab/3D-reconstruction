@@ -14,6 +14,20 @@ _BASE_PRESETS = [
         "description": "Official ShapeNet 3D-R2N2 aircraft test render.",
     },
     {
+        "id": "chair",
+        "name": "Chair 2 (ShapeNet 03001627)",
+        "category": "chair",
+        "image_url": "/static/presets/chair.png",
+        "description": "Additional ShapeNet chair test render.",
+    },
+    {
+        "id": "car",
+        "name": "Car 2 (ShapeNet 02958343)",
+        "category": "car",
+        "image_url": "/static/presets/car.png",
+        "description": "Additional ShapeNet car test render.",
+    },
+    {
         "id": "car-sedan",
         "name": "Car (ShapeNet 02958343)",
         "category": "car",
@@ -27,6 +41,7 @@ _BASE_PRESETS = [
         "image_url": "/static/presets/chair-modern.png",
         "description": "Official ShapeNet 3D-R2N2 four-legged chair test render.",
     },
+
 ]
 
 

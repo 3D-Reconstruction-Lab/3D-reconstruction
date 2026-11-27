@@ -90,7 +90,7 @@ export default function MetricsCard({
       </div>
 
       {/* Approval Status */}
-      <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950/40 border border-slate-800/80">
+      {/* <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950/40 border border-slate-800/80">
         <div>
           <span className="text-[11px] text-slate-400 block">Operator Review Status</span>
           <span
@@ -131,7 +131,7 @@ export default function MetricsCard({
             <ThumbsDown className="w-3.5 h-3.5" />
           </button>
         </div>
-      </div>
+      </div> */}
 
       {/* Download & Export Buttons */}
       <div className="flex items-center gap-2 pt-1">

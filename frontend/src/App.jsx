@@ -4,7 +4,7 @@ import { Box, Sparkles, Network, Layers, CheckCircle2, AlertCircle, Info } from 
 import MeshViewer from './components/MeshViewer';
 import UploadPanel from './components/UploadPanel';
 import MetricsCard from './components/MetricsCard';
-import PipelineStepper from './components/PipelineStepper';
+// import PipelineStepper from './components/PipelineStepper';
 import ArchitectureModal from './components/ArchitectureModal';
 
 export default function App() {
@@ -140,42 +140,11 @@ export default function App() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-bold text-base tracking-tight text-white">Pixel2Mesh</span>
-                <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-blue-950 border border-blue-800 text-blue-300">
-                  PyTorch Trained
-                </span>
               </div>
               <p className="text-[11px] text-slate-400">
                 Single-Image 3D Object Reconstruction via Graph CNN
               </p>
             </div>
-          </div>
-
-          {/* Right Header Controls */}
-          <div className="flex items-center gap-3">
-            {/* Server Connection Pill */}
-            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs">
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  serverStatus === 'connected'
-                    ? 'bg-emerald-400 animate-pulse'
-                    : serverStatus === 'checking'
-                    ? 'bg-amber-400'
-                    : 'bg-red-400'
-                }`}
-              />
-              <span className="text-slate-300 font-mono text-[11px]">
-                {serverStatus === 'connected' ? 'FastAPI Model Live' : 'Backend Connecting'}
-              </span>
-            </div>
-
-            {/* Method / Architecture Explainer Button */}
-            <button
-              onClick={() => setIsModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition-all shadow"
-            >
-              <Network className="w-3.5 h-3.5 text-blue-400" />
-              <span>Model Architecture</span>
-            </button>
           </div>
         </div>
       </header>
@@ -183,13 +152,13 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col gap-5">
         {/* Model Training & Domain Notice Banner */}
-        <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-blue-950/30 border border-blue-800/40 text-xs text-blue-200/90 leading-relaxed">
+        {/* <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-blue-950/30 border border-blue-800/40 text-xs text-blue-200/90 leading-relaxed">
           <Info className="w-4 h-4 text-blue-400 flex-shrink-0 mt-0.5" />
           <div>
             <span className="font-semibold text-blue-300">Dataset & Geometry Domain: </span>
             The model is trained on ShapeNet <strong>airplane</strong> (02691156), <strong>car</strong> (02958343), and <strong>chair</strong> (03001627) for 20 epochs (best val CD: 0.000532). It performs best on clean, single centered objects on plain/white backgrounds, outputting smooth category-level geometry.
           </div>
-        </div>
+        </div> */}
 
         {/* Responsive Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -349,7 +318,7 @@ export default function App() {
               </div>
             )}
 
-            <PipelineStepper activeStage={activeStage} isProcessing={isProcessing} />
+            {/* <PipelineStepper activeStage={activeStage} isProcessing={isProcessing} /> */}
           </div>
 
           {/* Right Column (5 cols): Upload Panel & Quality Metrics */}

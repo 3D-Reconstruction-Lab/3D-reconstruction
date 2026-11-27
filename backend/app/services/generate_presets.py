@@ -51,6 +51,21 @@ def create_preset_images(output_dir: Path):
     draw_ch.polygon([(154, 135), (149, 135), (156, 185), (161, 185)], fill=(120, 95, 65))
     img_chair.save(str(output_dir / "chair-modern.png"))
 
+    # 4. Chair2 (persective value)
+    img_chair2 = Image.new("RGB", (size, size), (255, 255, 255))
+    draw_ch2 = ImageDraw.Draw(img_chair2)
+    # Backrest
+    draw_ch2.rounded_rectangle([72, 35, 152, 110], radius=8, fill=(45, 55, 72))
+    # Seat
+    draw_ch2.polygon([(62, 110), (162, 110), (175, 135), (49, 135)], fill=(60, 70, 90))
+    # 4 Legs
+    draw_ch2.polygon([(52, 135), (58, 135), (46, 195), (40, 195)], fill=(160, 130, 90))
+    draw_ch2.polygon([(172, 135), (166, 135), (178, 195), (184, 195)], fill=(160, 130, 90))
+    draw_ch2.polygon([(70, 135), (75, 135), (68, 185), (63, 185)], fill=(120, 95, 65))
+    draw_ch2.polygon([(154, 135), (149, 135), (156, 185), (161, 185)], fill=(120, 95, 65))
+    img_chair2.save(str(output_dir / "chair.png"))
+    
+
     print(f"Generated presets in {output_dir}")
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ PRESET_TARGETS = {
     "02691156": "airplane-jet",
     "02958343": "car-sedan",
     "03001627": "chair-modern",
+    "03001627": "chair",
 }
 
 
