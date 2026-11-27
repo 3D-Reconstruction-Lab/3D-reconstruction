@@ -40,6 +40,9 @@ def test_upload_normalize_true_and_false(with_framing):
     assert d_true["normalization"]["available"] is True
     assert d_true["normalization"]["applied"] is True
     assert d_true["normalization"]["bbox"] is not None
+    assert d_true["quality_report"]["chamfer_distance"] is None
+    assert d_true["inference_time_sec"] > 0
+    assert d_true["total_processing_time_sec"] >= d_true["inference_time_sec"]
     assert d_true["model_input_url"].endswith("/model_input.png")
     assert client.get(d_true["model_input_url"]).status_code == 200
     assert client.get(d_true["mesh"]["glb_url"]).status_code == 200

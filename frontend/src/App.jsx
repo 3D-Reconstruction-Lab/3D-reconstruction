@@ -276,6 +276,7 @@ export default function App() {
                 qualityReport={currentJob.quality_report}
                 meshData={currentJob.mesh}
                 inferenceTimeSec={currentJob.inference_time_sec}
+                totalProcessingTimeSec={currentJob.total_processing_time_sec}
                 isDemoMode={currentJob.is_demo_mode}
                 approvalStatus={currentJob.approval_status}
                 onUpdateStatus={handleUpdateStatus}

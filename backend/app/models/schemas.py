@@ -41,6 +41,7 @@ class ReconstructionJobResponse(BaseModel):
     pipeline_stages: Optional[List[PipelineStageInfo]] = None
     is_demo_mode: bool = False
     inference_time_sec: Optional[float] = None
+    total_processing_time_sec: Optional[float] = None
     created_at: Optional[str] = None
     approval_status: Optional[str] = "PENDING_REVIEW"
     message: Optional[str] = None
@@ -54,5 +55,6 @@ class PresetItem(BaseModel):
     name: str
     category: str
     image_url: str
-    gt_chamfer: float
+    gt_chamfer: Optional[float] = None
+    has_ground_truth: bool = False
     description: str

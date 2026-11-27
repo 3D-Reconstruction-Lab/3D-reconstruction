@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import numpy as np
+import torch
 import trimesh
 from PIL import Image
 from skimage import transform as sk_transform
@@ -12,17 +13,34 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.app.core.config import settings
 from backend.app.services.mesh_export import export_mesh_files
+from ml.datasets.shapenet_dataset import load_dat
 from ml.framing import FramingError, load_framing, normalize_photo
-from ml.inference import P2MPredictor
+from ml.inference import MESH_POS, P2MPredictor
 
 logger = logging.getLogger(__name__)
 
-# Ground-truth Chamfer distances for the official ShapeNet test benchmark presets
-PRESET_GT_MAP = {
-    "airplane-jet": 0.000428,
-    "car-sedan": 0.000535,
-    "chair-modern": 0.000512,
-}
+
+def _compute_actual_chamfer_if_gt_exists(raw_verts: np.ndarray, preset_id: Optional[str]) -> Optional[float]:
+    """Compute actual Chamfer Distance (train.py convention) only if a GT point cloud file exists on disk."""
+    if not preset_id:
+        return None
+    dat_path = settings.PRESETS_DIR / f"{preset_id}.dat"
+    xyz_path = settings.PRESETS_DIR / f"{preset_id}.xyz"
+
+    if dat_path.exists():
+        gt_points = load_dat(dat_path)[:, :3] - np.asarray(MESH_POS, dtype=np.float32)
+    elif xyz_path.exists():
+        gt_points = np.loadtxt(xyz_path, dtype=np.float32)
+        if gt_points.ndim == 1:
+            gt_points = gt_points[None, :]
+    else:
+        return None
+
+    p = torch.from_numpy(np.asarray(raw_verts, dtype=np.float32))[None]
+    g = torch.from_numpy(np.asarray(gt_points, dtype=np.float32))[None]
+    d = torch.cdist(p, g, compute_mode="donot_use_mm_for_euclid_dist").square()
+    cd = (d.min(2).values.mean(1) + d.min(1).values.mean(1)).item()
+    return float(cd)
 
 
 def _render_unnormalized_224(image: Image.Image, size: int = 224) -> Image.Image:
@@ -158,8 +176,10 @@ class ReconstructionService:
             model_input_img = norm_img
             predict_input = norm_img
 
+        t_infer_start = time.perf_counter()
         raw_verts, faces = self.predictor.predict(predict_input)
-        return raw_verts, faces, model_input_img, norm_info
+        inference_latency_sec = round(time.perf_counter() - t_infer_start, 3)
+        return raw_verts, faces, model_input_img, norm_info, inference_latency_sec
 
     async def run_reconstruction(
         self,
@@ -177,10 +197,10 @@ class ReconstructionService:
         job_dir = settings.MEDIA_DIR / "meshes" / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
 
-        start_time = time.time()
+        t_total_start = time.perf_counter()
 
         # Run normalization + model inference in threadpool so event loop isn't blocked
-        raw_verts, faces, model_input_img, norm_info = await run_in_threadpool(
+        raw_verts, faces, model_input_img, norm_info, inference_latency = await run_in_threadpool(
             self._process_and_predict_sync,
             image_path,
             preset_id,
@@ -196,19 +216,24 @@ class ReconstructionService:
         model_input_url = f"/media/meshes/{job_id}/model_input.png"
 
         # Create trimesh for visual export with gentle Taubin smoothing (3 iters, no volume loss)
-        mesh = trimesh.Trimesh(raw_verts.copy(), faces, process=False)
-        trimesh.smoothing.filter_taubin(mesh, lamb=0.5, nu=-0.53, iterations=3)
+        # Preserve the exact model prediction for diagnosis.
+        mesh = trimesh.Trimesh(
+            vertices=raw_verts.copy(),
+            faces=faces.copy(),
+            process=False
+        )
 
         # Export OBJ and GLB from smoothed visual mesh
         exported = export_mesh_files(mesh.vertices, mesh.faces, job_dir, base_name="mesh")
-        inference_latency = round(time.time() - start_time, 2)
 
-        # Determine ground truth Chamfer distance if this was an official preset
-        sample_gt_cd = PRESET_GT_MAP.get(preset_id) if preset_id else None
+        # Compute Chamfer Distance ONLY when an actual 3D ground-truth point cloud exists
+        actual_cd = _compute_actual_chamfer_if_gt_exists(raw_verts, preset_id)
+        total_processing_time = round(time.perf_counter() - t_total_start, 3)
+
         quality_note = (
-            f"ShapeNet test sample. Ground-truth CAD Chamfer Distance: {sample_gt_cd:.6f}"
-            if sample_gt_cd is not None
-            else "Novel 2D image. Ground-truth 3D point cloud not available. Displaying validation benchmark (0.000532)."
+            f"Computed against actual 3D ground-truth point cloud (CD: {actual_cd:.6f})."
+            if actual_cd is not None
+            else "No 3D ground-truth point cloud available for this image; Chamfer Distance is not computed."
         )
 
         job_data = {
@@ -225,11 +250,11 @@ class ReconstructionService:
                 "face_count": exported["face_count"],
             },
             "quality_report": {
-                "chamfer_distance": sample_gt_cd,
+                "chamfer_distance": round(actual_cd, 6) if actual_cd is not None else None,
                 "f_score_1pct": None,
                 "confidence_level": "HIGH",
                 "benchmark_val_cd": 0.000532,
-                "sample_gt_cd": sample_gt_cd,
+                "sample_gt_cd": round(actual_cd, 6) if actual_cd is not None else None,
                 "note": quality_note,
             },
             "pipeline_stages": [
@@ -239,6 +264,7 @@ class ReconstructionService:
             ],
             "is_demo_mode": False,
             "inference_time_sec": inference_latency,
+            "total_processing_time_sec": total_processing_time,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "approval_status": "PENDING_REVIEW",
         }

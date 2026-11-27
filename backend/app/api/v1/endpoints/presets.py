@@ -1,37 +1,43 @@
 from fastapi import APIRouter
 from typing import List
+from backend.app.core.config import settings
 from backend.app.models.schemas import PresetItem
 
 router = APIRouter()
 
-PRESETS_DATA = [
-    PresetItem(
-        id="airplane-jet",
-        name="Airplane (ShapeNet 02691156)",
-        category="airplane",
-        image_url="/static/presets/airplane-jet.png",
-        gt_chamfer=0.000428,
-        description="Official ShapeNet 3D-R2N2 aircraft test render with ground truth CAD model."
-    ),
-    PresetItem(
-        id="car-sedan",
-        name="Car (ShapeNet 02958343)",
-        category="car",
-        image_url="/static/presets/car-sedan.png",
-        gt_chamfer=0.000535,
-        description="Official ShapeNet 3D-R2N2 sedan vehicle test render with ground truth CAD model."
-    ),
-    PresetItem(
-        id="chair-modern",
-        name="Chair (ShapeNet 03001627)",
-        category="chair",
-        image_url="/static/presets/chair-modern.png",
-        gt_chamfer=0.000512,
-        description="Official ShapeNet 3D-R2N2 four-legged chair test render with ground truth CAD model."
-    ),
+_BASE_PRESETS = [
+    {
+        "id": "airplane-jet",
+        "name": "Airplane (ShapeNet 02691156)",
+        "category": "airplane",
+        "image_url": "/static/presets/airplane-jet.png",
+        "description": "Official ShapeNet 3D-R2N2 aircraft test render.",
+    },
+    {
+        "id": "car-sedan",
+        "name": "Car (ShapeNet 02958343)",
+        "category": "car",
+        "image_url": "/static/presets/car-sedan.png",
+        "description": "Official ShapeNet 3D-R2N2 sedan vehicle test render.",
+    },
+    {
+        "id": "chair-modern",
+        "name": "Chair (ShapeNet 03001627)",
+        "category": "chair",
+        "image_url": "/static/presets/chair-modern.png",
+        "description": "Official ShapeNet 3D-R2N2 four-legged chair test render.",
+    },
 ]
+
 
 @router.get("", response_model=List[PresetItem])
 def get_presets():
-    """Returns available sample 3D reconstruction presets with verified ground-truth Chamfer distance."""
-    return PRESETS_DATA
+    """Returns available sample 3D reconstruction presets."""
+    items = []
+    for p in _BASE_PRESETS:
+        has_gt = (
+            (settings.PRESETS_DIR / f"{p['id']}.dat").exists()
+            or (settings.PRESETS_DIR / f"{p['id']}.xyz").exists()
+        )
+        items.append(PresetItem(**p, gt_chamfer=None, has_ground_truth=has_gt))
+    return items

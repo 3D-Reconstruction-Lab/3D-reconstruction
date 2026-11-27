@@ -65,7 +65,7 @@ export default function UploadPanel({
                 <span className="text-[10px] text-slate-400 capitalize">
                   {preset.category}
                 </span>
-                {preset.gt_chamfer && (
+                {preset.gt_chamfer != null && (
                   <span className="text-[9px] text-emerald-400 font-mono">
                     CD: {preset.gt_chamfer.toFixed(6)}
                   </span>

@@ -1,18 +1,17 @@
 import React from 'react';
-import { Award, Download, Check, AlertTriangle, ThumbsUp, ThumbsDown, ShieldCheck, FileCode, CheckCircle2 } from 'lucide-react';
+import { Award, Download, ThumbsUp, ThumbsDown, ShieldCheck, FileCode, Clock, Cpu } from 'lucide-react';
 
 export default function MetricsCard({
   jobId,
   qualityReport,
   meshData,
   inferenceTimeSec,
-  isDemoMode,
+  totalProcessingTimeSec,
   approvalStatus,
   onUpdateStatus,
 }) {
-  const sampleGtCd = qualityReport?.sample_gt_cd;
-  const benchmarkCd = qualityReport?.benchmark_val_cd ?? 0.000532;
-  const isPresetSample = sampleGtCd != null;
+  const actualChamfer = qualityReport?.chamfer_distance;
+  const hasGroundTruth = actualChamfer != null;
 
   return (
     <div className="flex flex-col gap-4 p-5 bg-slate-900/60 border border-slate-800 rounded-2xl backdrop-blur-sm">
@@ -24,45 +23,70 @@ export default function MetricsCard({
             Reconstruction Metrics
           </h3>
         </div>
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border bg-emerald-950/60 border-emerald-500/50 text-emerald-400">
+        <div
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
+            hasGroundTruth
+              ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-400'
+              : 'bg-slate-900 border-slate-700 text-slate-300'
+          }`}
+        >
           <ShieldCheck className="w-3.5 h-3.5" />
-          <span>{isPresetSample ? 'SHAPENET TEST SAMPLE' : 'NOVEL UPLOAD'}</span>
+          <span>{hasGroundTruth ? 'GT EVALUATED' : 'NO 3D GT'}</span>
         </div>
       </div>
 
-      {/* Main Metric Cards */}
-      <div className="grid grid-cols-2 gap-3">
-        {/* Chamfer Distance (Ground truth for presets, benchmark for uploads) */}
+      {/* Main Metric Cards: Chamfer Distance, Inference Latency, Total Processing Time */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {/* 1. Chamfer Distance (only when ground truth exists) */}
         <div className="p-3.5 rounded-xl bg-slate-950/50 border border-slate-800">
-          <p className="text-[11px] text-slate-400 mb-0.5">
-            {isPresetSample ? 'Sample GT Chamfer Dist' : 'Best Val Chamfer Dist'}
-          </p>
+          <p className="text-[11px] text-slate-400 mb-0.5">Chamfer Distance</p>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-xl font-bold font-mono text-emerald-400">
-              {(isPresetSample ? sampleGtCd : benchmarkCd).toFixed(6)}
+            <span
+              className={`text-lg font-bold font-mono ${
+                hasGroundTruth ? 'text-emerald-400' : 'text-slate-400'
+              }`}
+            >
+              {hasGroundTruth ? actualChamfer.toFixed(6) : 'N/A'}
             </span>
           </div>
           <p className="text-[10px] text-slate-400 mt-1">
-            {isPresetSample ? 'Evaluated vs 3D CAD Ground Truth' : 'ShapeNet Held-Out (Epoch 19)'}
+            {hasGroundTruth ? 'Computed vs 3D GT' : 'No 3D ground truth'}
           </p>
         </div>
 
-        {/* Inference Latency */}
+        {/* 2. Inference Latency (model forward pass) */}
         <div className="p-3.5 rounded-xl bg-slate-950/50 border border-slate-800">
-          <p className="text-[11px] text-slate-400 mb-0.5">Inference Latency</p>
+          <p className="text-[11px] text-slate-400 mb-0.5 flex items-center gap-1">
+            <Cpu className="w-3 h-3 text-blue-400" />
+            <span>Inference Latency</span>
+          </p>
           <div className="flex items-baseline gap-1">
-            <span className="text-xl font-bold font-mono text-slate-100">
-              {inferenceTimeSec ? `${inferenceTimeSec}s` : '< 2s'}
+            <span className="text-lg font-bold font-mono text-slate-100">
+              {inferenceTimeSec != null ? `${inferenceTimeSec.toFixed(3)}s` : '—'}
             </span>
           </div>
-          <p className="text-[10px] text-blue-400 mt-1">2,466 Verts / 4,928 Faces</p>
+          <p className="text-[10px] text-blue-400 mt-1">Model forward pass</p>
+        </div>
+
+        {/* 3. Total Processing Time (full backend pipeline) */}
+        <div className="p-3.5 rounded-xl bg-slate-950/50 border border-slate-800">
+          <p className="text-[11px] text-slate-400 mb-0.5 flex items-center gap-1">
+            <Clock className="w-3 h-3 text-indigo-400" />
+            <span>Total Processing</span>
+          </p>
+          <div className="flex items-baseline gap-1">
+            <span className="text-lg font-bold font-mono text-slate-100">
+              {totalProcessingTimeSec != null ? `${totalProcessingTimeSec.toFixed(3)}s` : '—'}
+            </span>
+          </div>
+          <p className="text-[10px] text-indigo-400 mt-1">Full backend pipeline</p>
         </div>
       </div>
 
       {/* Note on Chamfer Distance */}
       <div className="p-2.5 rounded-xl bg-slate-950/40 border border-slate-800 text-[11px] text-slate-400 leading-relaxed">
         {qualityReport?.note ||
-          'Trained on ShapeNet (airplane, car, chair). Single-image inputs without 3D CAD ground truth do not have per-instance Chamfer distance.'}
+          'No 3D ground-truth point cloud available for this image; Chamfer Distance is not computed.'}
       </div>
 
       {/* Approval Status */}
