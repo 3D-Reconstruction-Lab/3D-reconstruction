@@ -83,7 +83,48 @@ def test_gallery_preset_skips_normalization(with_framing):
     data = r.json()
     assert data["normalization"]["applied"] is False
     assert data["normalization"]["reason"] == "in-distribution render"
+    assert data["quality_report"]["confidence_level"] is None
+    assert data["quality_report"]["benchmark_val_cd"] is None
     assert data["model_input_url"].endswith("/model_input.png")
+
+
+def test_preset_with_dat_computes_exact_chamfer(tmp_path, monkeypatch):
+    import pickle
+    import shutil
+    import numpy as np
+    from backend.app.core.config import settings
+    from ml.datasets.shapenet_dataset import load_dat
+    from ml.evaluate_samples import train_py_chamfer_distance
+    from ml.inference import MESH_POS
+
+    presets_dir = tmp_path / "presets"
+    presets_dir.mkdir()
+    shutil.copy2("backend/static/presets/airplane-jet.png", presets_dir / "airplane-jet.png")
+
+    rng = np.random.default_rng(0)
+    xyz = rng.uniform(-0.2, 0.2, size=(1000, 3)).astype(np.float32)
+    xyz[:, 2] -= 0.8
+    nrm = np.tile(np.array([[0.0, 1.0, 0.0]], dtype=np.float32), (1000, 1))
+    with (presets_dir / "airplane-jet.dat").open("wb") as f:
+        pickle.dump(np.concatenate([xyz, nrm], axis=1), f, protocol=4)
+
+    monkeypatch.setattr(settings, "PRESETS_DIR", presets_dir)
+    r = client.post(
+        "/api/v1/reconstructions",
+        data={"preset_id": "airplane-jet", "object_category": "airplane", "normalize": "true"},
+    )
+    assert r.status_code == 201
+    data = r.json()
+    api_cd = data["quality_report"]["chamfer_distance"]
+    assert api_cd is not None
+
+    # Compare directly against evaluate_samples.train_py_chamfer_distance
+    from PIL import Image
+    from backend.app.services.reconstruction_service import reconstruction_service
+    raw_verts, _ = reconstruction_service.predictor.predict(Image.open(presets_dir / "airplane-jet.png"))
+    gt_points = load_dat(presets_dir / "airplane-jet.dat")[:, :3] - np.asarray(MESH_POS, dtype=np.float32)
+    expected_cd = round(train_py_chamfer_distance(raw_verts, gt_points), 6)
+    assert api_cd == pytest.approx(expected_cd, abs=1e-6)
 
 
 def test_missing_framing_reports_unavailable():

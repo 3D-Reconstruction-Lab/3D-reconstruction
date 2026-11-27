@@ -10,8 +10,8 @@ class MeshMetadata(BaseModel):
 class QualityReport(BaseModel):
     chamfer_distance: Optional[float] = None
     f_score_1pct: Optional[float] = None
-    confidence_level: Optional[str] = "HIGH"
-    benchmark_val_cd: Optional[float] = 0.000532
+    confidence_level: Optional[str] = None
+    benchmark_val_cd: Optional[float] = None
     sample_gt_cd: Optional[float] = None
     note: Optional[str] = None
 

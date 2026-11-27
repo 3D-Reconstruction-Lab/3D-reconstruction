@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.app.core.config import settings
 from backend.app.services.mesh_export import export_mesh_files
 from ml.datasets.shapenet_dataset import load_dat
+from ml.evaluate_samples import train_py_chamfer_distance
 from ml.framing import FramingError, load_framing, normalize_photo
 from ml.inference import MESH_POS, P2MPredictor
 
@@ -36,11 +37,7 @@ def _compute_actual_chamfer_if_gt_exists(raw_verts: np.ndarray, preset_id: Optio
     else:
         return None
 
-    p = torch.from_numpy(np.asarray(raw_verts, dtype=np.float32))[None]
-    g = torch.from_numpy(np.asarray(gt_points, dtype=np.float32))[None]
-    d = torch.cdist(p, g, compute_mode="donot_use_mm_for_euclid_dist").square()
-    cd = (d.min(2).values.mean(1) + d.min(1).values.mean(1)).item()
-    return float(cd)
+    return train_py_chamfer_distance(raw_verts, gt_points)
 
 
 def _render_unnormalized_224(image: Image.Image, size: int = 224) -> Image.Image:
@@ -252,8 +249,8 @@ class ReconstructionService:
             "quality_report": {
                 "chamfer_distance": round(actual_cd, 6) if actual_cd is not None else None,
                 "f_score_1pct": None,
-                "confidence_level": "HIGH",
-                "benchmark_val_cd": 0.000532,
+                "confidence_level": None,
+                "benchmark_val_cd": None,
                 "sample_gt_cd": round(actual_cd, 6) if actual_cd is not None else None,
                 "note": quality_note,
             },
