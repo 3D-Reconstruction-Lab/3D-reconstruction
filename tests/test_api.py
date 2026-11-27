@@ -145,3 +145,54 @@ def test_missing_framing_reports_unavailable():
         assert data["normalization"]["applied"] is False
     finally:
         reconstruction_service.framing = original
+
+
+def test_predict_stages_topology_and_consistency(with_framing):
+    import numpy as np
+
+    img = Image.open("backend/static/presets/airplane-jet.png").convert("RGB")
+    stages = reconstruction_service.predictor.predict_stages(img)
+    assert len(stages) == 3
+
+    expected = [(156, 308), (618, 1232), (2466, 4928)]
+    for (verts, faces), (exp_v, exp_f) in zip(stages, expected):
+        assert verts.shape == (exp_v, 3)
+        assert faces.shape == (exp_f, 3)
+        assert np.all(np.isfinite(verts))
+        assert faces.min() >= 0
+        assert faces.max() < exp_v
+
+    v3_compat, f3_compat = reconstruction_service.predictor.predict(img)
+    assert np.allclose(v3_compat, stages[2][0])
+    assert np.array_equal(f3_compat, stages[2][1])
+
+
+def test_api_progressive_stage_meshes_and_stage3_compat(with_framing):
+    r = client.post(
+        "/api/v1/reconstructions",
+        data={"preset_id": "airplane-jet", "object_category": "airplane", "normalize": "true"},
+    )
+    assert r.status_code == 201
+    data = r.json()
+
+    stage_meshes = data["stage_meshes"]
+    assert stage_meshes is not None
+    assert len(stage_meshes) == 3
+
+    expected = [(1, 156, 308), (2, 618, 1232), (3, 2466, 4928)]
+    for item, (exp_stage, exp_v, exp_f) in zip(stage_meshes, expected):
+        assert item["stage"] == exp_stage
+        assert item["vertex_count"] == exp_v
+        assert item["face_count"] == exp_f
+        assert item["obj_url"].endswith(f"/mesh_stage{exp_stage}.obj")
+        assert item["glb_url"].endswith(f"/mesh_stage{exp_stage}.glb")
+        assert client.get(item["obj_url"]).status_code == 200
+        assert client.get(item["glb_url"]).status_code == 200
+
+    # Existing Stage 3 mesh URLs remain functional
+    assert data["mesh"]["obj_url"].endswith("/mesh.obj")
+    assert data["mesh"]["glb_url"].endswith("/mesh.glb")
+    assert data["mesh"]["vertex_count"] == 2466
+    assert data["mesh"]["face_count"] == 4928
+    assert client.get(data["mesh"]["obj_url"]).status_code == 200
+    assert client.get(data["mesh"]["glb_url"]).status_code == 200

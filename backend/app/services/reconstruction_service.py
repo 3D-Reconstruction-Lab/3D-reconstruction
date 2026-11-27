@@ -174,9 +174,9 @@ class ReconstructionService:
             predict_input = norm_img
 
         t_infer_start = time.perf_counter()
-        raw_verts, faces = self.predictor.predict(predict_input)
+        stage_outputs = self.predictor.predict_stages(predict_input)
         inference_latency_sec = round(time.perf_counter() - t_infer_start, 3)
-        return raw_verts, faces, model_input_img, norm_info, inference_latency_sec
+        return stage_outputs, model_input_img, norm_info, inference_latency_sec
 
     async def run_reconstruction(
         self,
@@ -197,31 +197,46 @@ class ReconstructionService:
         t_total_start = time.perf_counter()
 
         # Run normalization + model inference in threadpool so event loop isn't blocked
-        raw_verts, faces, model_input_img, norm_info, inference_latency = await run_in_threadpool(
+        stage_outputs, model_input_img, norm_info, inference_latency = await run_in_threadpool(
             self._process_and_predict_sync,
             image_path,
             preset_id,
             normalize,
         )
 
-        if not np.all(np.isfinite(raw_verts)):
-            raise ValueError("Model generated non-finite vertex coordinates.")
+        for verts, _ in stage_outputs:
+            if not np.all(np.isfinite(verts)):
+                raise ValueError("Model generated non-finite vertex coordinates.")
+
+        raw_verts, faces = stage_outputs[2]
 
         # Save the exact 224x224 image fed to the model
         model_input_path = job_dir / "model_input.png"
         model_input_img.save(str(model_input_path))
         model_input_url = f"/media/meshes/{job_id}/model_input.png"
 
-        # Create trimesh for visual export with gentle Taubin smoothing (3 iters, no volume loss)
-        # Preserve the exact model prediction for diagnosis.
-        mesh = trimesh.Trimesh(
-            vertices=raw_verts.copy(),
-            faces=faces.copy(),
-            process=False
-        )
+        # Export all three raw stage meshes without Taubin smoothing or geometry modifications
+        stage_names = [
+            "Stage 1 · Coarse Deformation",
+            "Stage 2 · Mesh Unpooling & Refinement",
+            "Stage 3 · Fine Surface Reconstruction",
+        ]
+        stage_meshes = []
+        for idx, (stage_verts, stage_faces) in enumerate(stage_outputs):
+            stage_num = idx + 1
+            base_name = f"mesh_stage{stage_num}"
+            stage_exported = export_mesh_files(stage_verts.copy(), stage_faces.copy(), job_dir, base_name=base_name)
+            stage_meshes.append({
+                "stage": stage_num,
+                "name": stage_names[idx],
+                "obj_url": f"/media/meshes/{job_id}/{base_name}.obj",
+                "glb_url": f"/media/meshes/{job_id}/{base_name}.glb" if stage_exported["glb_path"] else None,
+                "vertex_count": stage_exported["vertex_count"],
+                "face_count": stage_exported["face_count"],
+            })
 
-        # Export OBJ and GLB from smoothed visual mesh
-        exported = export_mesh_files(mesh.vertices, mesh.faces, job_dir, base_name="mesh")
+        # Keep existing Stage 3 mesh.{obj,glb} URLs functional for backward compatibility
+        exported = export_mesh_files(raw_verts.copy(), faces.copy(), job_dir, base_name="mesh")
 
         # Compute Chamfer Distance ONLY when an actual 3D ground-truth point cloud exists
         actual_cd = _compute_actual_chamfer_if_gt_exists(raw_verts, preset_id)
@@ -246,6 +261,7 @@ class ReconstructionService:
                 "vertex_count": exported["vertex_count"],
                 "face_count": exported["face_count"],
             },
+            "stage_meshes": stage_meshes,
             "quality_report": {
                 "chamfer_distance": round(actual_cd, 6) if actual_cd is not None else None,
                 "f_score_1pct": None,

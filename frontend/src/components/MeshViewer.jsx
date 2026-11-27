@@ -8,9 +8,12 @@ import { RotateCw, Eye, Grid, Maximize2, RefreshCw, Box } from 'lucide-react';
 export default function MeshViewer({
   glbUrl,
   objUrl,
+  referenceGlbUrl,
+  referenceObjUrl,
   vertexCount = 2466,
   faceCount = 4928,
   category = 'Object',
+  stageLabel = null,
 }) {
   const containerRef = useRef(null);
   const [wireframe, setWireframe] = useState(false);
@@ -26,6 +29,14 @@ export default function MeshViewer({
   const controlsRef = useRef(null);
   const currentMeshGroupRef = useRef(null);
   const gridHelperRef = useRef(null);
+  const normalizationRef = useRef({ key: null, transform: null });
+  const renderModeRef = useRef(renderMode);
+  const wireframeRef = useRef(wireframe);
+
+  useEffect(() => {
+    renderModeRef.current = renderMode;
+    wireframeRef.current = wireframe;
+  }, [renderMode, wireframe]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -193,7 +204,20 @@ export default function MeshViewer({
     mesh.material = mat;
   };
 
-  const processLoadedObject = (object3D) => {
+  const computeNormalizationTransform = (object3D) => {
+    const bbox = new THREE.Box3().setFromObject(object3D);
+    const size = bbox.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const scale = 1.5 / (maxDim || 1);
+    const scaledMinY = bbox.min.y * scale;
+    const center = bbox.getCenter(new THREE.Vector3()).multiplyScalar(scale);
+    return {
+      scale,
+      position: new THREE.Vector3(-center.x, -scaledMinY, -center.z),
+    };
+  };
+
+  const applyTransformAndMount = (object3D, transform) => {
     if (currentMeshGroupRef.current && sceneRef.current) {
       sceneRef.current.remove(currentMeshGroupRef.current);
     }
@@ -205,71 +229,92 @@ export default function MeshViewer({
         child.geometry.computeVertexNormals();
         child.castShadow = true;
         child.receiveShadow = true;
-        applyMeshMaterial(child, renderMode, wireframe);
+        applyMeshMaterial(child, renderModeRef.current, wireframeRef.current);
       }
     });
 
-    // 2. Uniformly scale mesh
-    const bbox = new THREE.Box3().setFromObject(object3D);
-    const size = bbox.getSize(new THREE.Vector3());
-    const maxDim = Math.max(size.x, size.y, size.z);
-    const scale = 1.5 / (maxDim || 1);
-    object3D.scale.set(scale, scale, scale);
-
-    // 3. Ground the mesh so lowest point sits directly on the floor (y = 0)
-    bbox.setFromObject(object3D);
-    const center = bbox.getCenter(new THREE.Vector3());
-    object3D.position.x = -center.x;
-    object3D.position.z = -center.z;
-    object3D.position.y = -bbox.min.y; // Sits flush on floor, no cut-through
+    // 2. Apply shared Stage 3 normalization scale & grounded position
+    object3D.scale.set(transform.scale, transform.scale, transform.scale);
+    object3D.position.copy(transform.position);
 
     sceneRef.current.add(object3D);
     currentMeshGroupRef.current = object3D;
     setLoadingMesh(false);
   };
 
-  // Load mesh whenever glbUrl or objUrl changes
-  useEffect(() => {
-    if (!sceneRef.current) return;
-
-    if (glbUrl) {
-      setLoadingMesh(true);
-      const loader = new GLTFLoader();
-      loader.load(
-        glbUrl,
-        (gltf) => {
-          processLoadedObject(gltf.scene);
-        },
-        undefined,
-        (err) => {
-          console.warn('GLTFLoader error, falling back to OBJLoader:', err);
-          if (objUrl) {
-            loadObjFallback(objUrl);
-          } else {
-            setLoadingMesh(false);
+  const loadModelObject = (primaryGlb, primaryObj) =>
+    new Promise((resolve, reject) => {
+      if (primaryGlb) {
+        const loader = new GLTFLoader();
+        loader.load(
+          primaryGlb,
+          (gltf) => resolve(gltf.scene),
+          undefined,
+          (err) => {
+            console.warn('GLTFLoader error, falling back to OBJLoader:', err);
+            if (primaryObj) {
+              const objLoader = new OBJLoader();
+              objLoader.load(primaryObj, resolve, undefined, reject);
+            } else {
+              reject(err);
+            }
           }
-        }
-      );
-    } else if (objUrl) {
-      loadObjFallback(objUrl);
-    }
-  }, [glbUrl, objUrl]);
-
-  const loadObjFallback = (url) => {
-    setLoadingMesh(true);
-    const loader = new OBJLoader();
-    loader.load(
-      url,
-      (obj) => {
-        processLoadedObject(obj);
-      },
-      undefined,
-      (error) => {
-        console.error('Failed to load OBJ fallback:', error);
-        setLoadingMesh(false);
+        );
+      } else if (primaryObj) {
+        const objLoader = new OBJLoader();
+        objLoader.load(primaryObj, resolve, undefined, reject);
+      } else {
+        reject(new Error('No mesh URL provided'));
       }
-    );
-  };
+    });
+
+  // Load mesh whenever glbUrl, objUrl, or reference URLs change
+  useEffect(() => {
+    if (!sceneRef.current || (!glbUrl && !objUrl)) return;
+
+    let cancelled = false;
+    const refGlb = referenceGlbUrl || glbUrl;
+    const refObj = referenceObjUrl || objUrl;
+    const refKey = `${refGlb || ''}|${refObj || ''}`;
+
+    setLoadingMesh(true);
+
+    const run = async () => {
+      try {
+        const loadedObj = await loadModelObject(glbUrl, objUrl);
+        if (cancelled) return;
+
+        let transform =
+          normalizationRef.current.key === refKey
+            ? normalizationRef.current.transform
+            : null;
+
+        if (!transform) {
+          const isReferenceMesh = glbUrl === refGlb && objUrl === refObj;
+          if (isReferenceMesh) {
+            transform = computeNormalizationTransform(loadedObj);
+          } else {
+            const refLoaded = await loadModelObject(refGlb, refObj);
+            if (cancelled) return;
+            transform = computeNormalizationTransform(refLoaded);
+          }
+          normalizationRef.current = { key: refKey, transform };
+        }
+
+        applyTransformAndMount(loadedObj, transform);
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to load mesh:', err);
+          setLoadingMesh(false);
+        }
+      }
+    };
+
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }, [glbUrl, objUrl, referenceGlbUrl, referenceObjUrl]);
 
   // Reapply material on state changes
   useEffect(() => {
@@ -308,6 +353,11 @@ export default function MeshViewer({
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700/80 backdrop-blur-md shadow-lg text-xs font-medium text-slate-100">
           <Box className="w-3.5 h-3.5 text-blue-400" />
           <span>{category.toUpperCase()} MESH</span>
+          {stageLabel && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-950 border border-blue-700/70 text-[10px] font-mono text-blue-300">
+              {stageLabel}
+            </span>
+          )}
         </div>
         <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/85 border border-slate-700/80 backdrop-blur-md text-xs font-mono text-slate-300">
           <span className="text-blue-400 font-semibold">{vertexCount.toLocaleString()}</span> verts / <span className="text-slate-100">{faceCount.toLocaleString()}</span> faces

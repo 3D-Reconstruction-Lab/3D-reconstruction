@@ -7,6 +7,14 @@ class MeshMetadata(BaseModel):
     vertex_count: int = 2466
     face_count: int = 4928
 
+class StageMeshItem(BaseModel):
+    stage: int
+    name: str
+    obj_url: str
+    glb_url: Optional[str] = None
+    vertex_count: int
+    face_count: int
+
 class QualityReport(BaseModel):
     chamfer_distance: Optional[float] = None
     f_score_1pct: Optional[float] = None
@@ -37,6 +45,7 @@ class ReconstructionJobResponse(BaseModel):
     model_input_url: Optional[str] = None
     normalization: Optional[NormalizationInfo] = None
     mesh: Optional[MeshMetadata] = None
+    stage_meshes: Optional[List[StageMeshItem]] = None
     quality_report: Optional[QualityReport] = None
     pipeline_stages: Optional[List[PipelineStageInfo]] = None
     is_demo_mode: bool = False

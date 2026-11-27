@@ -16,6 +16,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState(null);
 
   const [currentJob, setCurrentJob] = useState(null);
+  const [selectedStage, setSelectedStage] = useState(3);
   const [isProcessing, setIsProcessing] = useState(false);
   const [activeStage, setActiveStage] = useState(4);
   const [serverStatus, setServerStatus] = useState('checking'); // 'checking', 'connected', 'offline'
@@ -75,6 +76,7 @@ export default function App() {
 
       const result = await response.json();
       setCurrentJob(result);
+      setSelectedStage(3);
       setServerStatus('connected');
     } catch (error) {
       console.error('Error during reconstruction:', error);
@@ -191,15 +193,112 @@ export default function App() {
 
         {/* Responsive Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column (7 cols): Interactive 3D Viewer & Pipeline Stepper */}
+          {/* Left Column (7 cols): Input Image + Progressive 3D Viewer & Pipeline Stepper */}
           <div className="lg:col-span-7 flex flex-col gap-4">
-            <MeshViewer
-              glbUrl={currentJob?.mesh?.glb_url}
-              objUrl={currentJob?.mesh?.obj_url}
-              vertexCount={currentJob?.mesh?.vertex_count ?? 2466}
-              faceCount={currentJob?.mesh?.face_count ?? 4928}
-              category={currentJob?.object_category ?? category}
-            />
+            {/* Segmented Stage 1 / Stage 2 / Stage 3 Selector */}
+            {(() => {
+              const stageMeshes = currentJob?.stage_meshes || [
+                { stage: 1, name: 'Stage 1 · Coarse', vertex_count: 156, face_count: 308 },
+                { stage: 2, name: 'Stage 2 · Unpooled', vertex_count: 618, face_count: 1232 },
+                { stage: 3, name: 'Stage 3 · Fine', vertex_count: 2466, face_count: 4928 },
+              ];
+              const activeStageMesh =
+                stageMeshes.find((m) => m.stage === selectedStage) || currentJob?.mesh;
+              const inputImageUrl = currentJob?.source_image_url || currentJob?.model_input_url;
+
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-slate-900/70 border border-slate-800 backdrop-blur-sm">
+                    <div className="flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-blue-400" />
+                      <span className="text-xs font-semibold text-slate-200 uppercase tracking-wider">
+                        Progressive Mesh Stage
+                      </span>
+                    </div>
+                    <div
+                      role="tablist"
+                      aria-label="Progressive mesh stage selector"
+                      className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800"
+                    >
+                      {stageMeshes.map((stageItem) => {
+                        const isActive = selectedStage === stageItem.stage;
+                        return (
+                          <button
+                            key={stageItem.stage}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            onClick={() => setSelectedStage(stageItem.stage)}
+                            disabled={!currentJob?.stage_meshes && stageItem.stage !== 3}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${
+                              isActive
+                                ? 'bg-blue-600 text-white shadow-md'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+                            } disabled:opacity-40 disabled:cursor-not-allowed`}
+                          >
+                            <span>Stage {stageItem.stage}</span>
+                            <span
+                              className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                                isActive ? 'bg-blue-700/80 text-blue-100' : 'bg-slate-900 text-slate-400'
+                              }`}
+                            >
+                              {stageItem.vertex_count.toLocaleString()}v
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Side-by-Side Original Input Image & 3D Viewer */}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+                    <div className="md:col-span-4 rounded-2xl bg-slate-900/70 border border-slate-800 p-4 flex flex-col justify-between gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                          Input Image
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-400">
+                          {(currentJob?.object_category ?? category).toUpperCase()}
+                        </span>
+                      </div>
+
+                      <div className="flex-1 flex items-center justify-center rounded-xl bg-slate-950/90 border border-slate-800 overflow-hidden min-h-[200px]">
+                        {inputImageUrl ? (
+                          <img
+                            src={inputImageUrl}
+                            alt="Original input"
+                            className="w-full h-full max-h-[380px] object-contain p-2"
+                          />
+                        ) : (
+                          <span className="text-xs text-slate-500">No input image loaded</span>
+                        )}
+                      </div>
+
+                      <div className="text-[11px] text-slate-400 flex items-center justify-between border-t border-slate-800/80 pt-2.5">
+                        <span>Selected Output</span>
+                        <span className="font-mono text-slate-200">
+                          {(activeStageMesh?.vertex_count ?? 2466).toLocaleString()} verts /{' '}
+                          {(activeStageMesh?.face_count ?? 4928).toLocaleString()} faces
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="md:col-span-8">
+                      <MeshViewer
+                        glbUrl={activeStageMesh?.glb_url ?? currentJob?.mesh?.glb_url}
+                        objUrl={activeStageMesh?.obj_url ?? currentJob?.mesh?.obj_url}
+                        referenceGlbUrl={currentJob?.mesh?.glb_url}
+                        referenceObjUrl={currentJob?.mesh?.obj_url}
+                        vertexCount={activeStageMesh?.vertex_count ?? currentJob?.mesh?.vertex_count ?? 2466}
+                        faceCount={activeStageMesh?.face_count ?? currentJob?.mesh?.face_count ?? 4928}
+                        category={currentJob?.object_category ?? category}
+                        stageLabel={`STAGE ${selectedStage}`}
+                      />
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
 
             {/* Model Input Preview & Auto-Framing Status */}
             {currentJob?.model_input_url && (

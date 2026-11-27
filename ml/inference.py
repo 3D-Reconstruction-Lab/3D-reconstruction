@@ -45,11 +45,15 @@ class P2MPredictor:
             pretrained_encoder=False,
         ).to(self.device)
 
-        # Decide consistent face orientation ONCE on the true convex Stage 3 template
-        template_v3 = self.model.unpooling[1](
-            self.model.unpooling[0](self.model.init_vertices[None])
-        )[0].cpu().numpy()
-        self.faces = consistent_faces(template_v3, topo["stages"][2]["faces"])
+        # Decide consistent face orientation ONCE per stage on the true convex template meshes
+        t1 = self.model.init_vertices[None]
+        t2 = self.model.unpooling[0](t1)
+        t3 = self.model.unpooling[1](t2)
+        self.stage_faces = [
+            consistent_faces(t[0].cpu().numpy(), topo["stages"][i]["faces"])
+            for i, t in enumerate((t1, t2, t3))
+        ]
+        self.faces = self.stage_faces[2]
 
         res = self.model.load_state_dict(state, strict=False)
         bad = [k for k in res.missing_keys if "adjacency" not in k]
@@ -72,8 +76,16 @@ class P2MPredictor:
         return torch.from_numpy(out.transpose(2, 0, 1).copy())
 
     @torch.no_grad()
+    def predict_stages(self, image: Image.Image):
+        """Returns [(verts_1, faces_1), (verts_2, faces_2), (verts_3, faces_3)] from one forward pass."""
+        x = self.preprocess(image)[None].to(self.device)
+        coords = self.model(x)["pred_coord"]
+        return [
+            (coords[i][0].cpu().numpy(), self.stage_faces[i])
+            for i in range(3)
+        ]
+
+    @torch.no_grad()
     def predict(self, image: Image.Image):
         """Returns (vertices (2466, 3) float32, faces (4928, 3) int64)."""
-        x = self.preprocess(image)[None].to(self.device)
-        verts = self.model(x)["pred_coord"][2][0].cpu().numpy()
-        return verts, self.faces
+        return self.predict_stages(image)[2]
