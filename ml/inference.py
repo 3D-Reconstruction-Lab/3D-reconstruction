@@ -25,10 +25,25 @@ def consistent_faces(vertices, faces):
 
 
 class P2MPredictor:
-    def __init__(self, weights_path, ellipsoid_dir, device=None):
+    def __init__(self, weights_path, ellipsoid_dir, device=None, encoder_type=None):
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         topo = load_ellipsoid_topology(ellipsoid_dir)
-        self.model = P2MModel(topo, mesh_pos=MESH_POS).to(self.device)
+
+        ckpt = torch.load(weights_path, map_location=self.device, weights_only=True)
+        if isinstance(ckpt, dict) and "model" in ckpt:  # best.pt / last.pt / best_inference.pt
+            ckpt_encoder_type = ckpt.get("encoder_type", "custom")
+            state = ckpt["model"]
+        else:
+            ckpt_encoder_type = "custom"
+            state = ckpt
+
+        self.encoder_type = encoder_type or ckpt_encoder_type
+        self.model = P2MModel(
+            topo,
+            mesh_pos=MESH_POS,
+            encoder_type=self.encoder_type,
+            pretrained_encoder=False,
+        ).to(self.device)
 
         # Decide consistent face orientation ONCE on the true convex Stage 3 template
         template_v3 = self.model.unpooling[1](
@@ -36,9 +51,6 @@ class P2MPredictor:
         )[0].cpu().numpy()
         self.faces = consistent_faces(template_v3, topo["stages"][2]["faces"])
 
-        state = torch.load(weights_path, map_location=self.device, weights_only=True)
-        if "model" in state:  # best.pt / last.pt
-            state = state["model"]
         res = self.model.load_state_dict(state, strict=False)
         bad = [k for k in res.missing_keys if "adjacency" not in k]
         if bad or res.unexpected_keys:

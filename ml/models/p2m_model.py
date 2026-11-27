@@ -10,7 +10,7 @@ from ml.models.graph_layers import (
     GProjection,
 )
 
-from ml.models.vgg_encoder import VGG16P2M
+from ml.models.vgg_encoder import VGG16P2M, VGG16PretrainedP2M
 
 
 class P2MModel(nn.Module):
@@ -30,11 +30,19 @@ class P2MModel(nn.Module):
         num_blocks=6,
         mesh_pos=(0.0, 0.0, -0.8),
         gconv_activation=True,
+        encoder_type="custom",
+        pretrained_encoder=False,
     ):
         super().__init__()
 
-        # 1. Image encoder
-        self.encoder = VGG16P2M()
+        # 1. Image encoder (defaults to original VGG16P2M for V1 compatibility)
+        self.encoder_type = encoder_type
+        if encoder_type == "custom":
+            self.encoder = VGG16P2M()
+        elif encoder_type == "vgg16_pretrained":
+            self.encoder = VGG16PretrainedP2M(pretrained=pretrained_encoder)
+        else:
+            raise ValueError(f"Unsupported encoder_type: {encoder_type!r}")
 
         # 2. Image-to-mesh feature projection
         self.projection = GProjection(
