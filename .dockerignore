@@ -1,0 +1,48 @@
+# ── .dockerignore — keeps the build context lean ────────────────────────────
+# Git history
+.git/
+.gitignore
+.github/
+
+# Python virtual-env (reinstalled fresh inside the image)
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Node modules (rebuilt inside the multi-stage frontend build)
+frontend/node_modules/
+frontend/.vite/
+
+# Large training checkpoint – bind-mounted from host at runtime.
+# p2m_best_model_only.pt is NOT baked into the image.
+ml/weights/
+
+# ShapeNet training data — never needed for inference
+ml/datasets/data/
+
+# Dev notebooks
+ml/notebooks/
+
+# Backend runtime media — persisted via Docker named volume
+backend/media/uploads/*
+backend/media/meshes/*
+
+# macOS metadata
+.DS_Store
+**/.DS_Store
+
+# IDE / misc
+.vscode/
+.idea/
+*.log
+*.md
+docs/
+tests/
+deploy/
+start.sh
+run_backend.sh
+run_frontend.sh
+LICENSE

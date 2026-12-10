@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, Download, ThumbsUp, ThumbsDown, ShieldCheck, FileCode, Clock, Cpu } from 'lucide-react';
+import { Award, Download, ThumbsUp, ThumbsDown, ShieldCheck, FileCode, Clock, Cpu, Plus } from 'lucide-react';
 
 export default function MetricsCard({
   jobId,
@@ -9,6 +9,7 @@ export default function MetricsCard({
   totalProcessingTimeSec,
   approvalStatus,
   onUpdateStatus,
+  onAddToStudio,
 }) {
   const actualChamfer = qualityReport?.chamfer_distance;
   const hasGroundTruth = actualChamfer != null;
@@ -134,12 +135,12 @@ export default function MetricsCard({
       </div> */}
 
       {/* Download & Export Buttons */}
-      <div className="flex items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-2 pt-1">
         {meshData?.glb_url && (
           <a
             href={meshData.glb_url}
             download={`reconstruction-${jobId || 'mesh'}.glb`}
-            className="flex-1 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow"
+            className="flex-1 min-w-[110px] py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export .GLB</span>
@@ -149,11 +150,21 @@ export default function MetricsCard({
           <a
             href={meshData.obj_url}
             download={`reconstruction-${jobId || 'mesh'}.obj`}
-            className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow"
+            className="flex-1 min-w-[110px] py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
             <FileCode className="w-3.5 h-3.5 text-blue-400" />
             <span>Export .OBJ</span>
           </a>
+        )}
+        {onAddToStudio && (meshData?.glb_url || meshData?.obj_url) && (
+          <button
+            type="button"
+            onClick={onAddToStudio}
+            className="flex-1 min-w-[120px] py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add to Studio</span>
+          </button>
         )}
       </div>
     </div>

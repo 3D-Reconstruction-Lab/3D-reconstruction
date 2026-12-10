@@ -1,0 +1,79 @@
+version: "3.9"
+
+# ── Pixel2Mesh — Production Docker Compose ──────────────────────────────────
+# Services:
+#   backend   FastAPI + PyTorch (CPU) on port 8000 (internal only)
+#   frontend  Nginx serving the built React SPA + reverse-proxy on port 80
+#
+# The checkpoint (p2m_best_model_only.pt) and preset images are bind-mounted
+# from the host so the Docker image itself stays lightweight and the files
+# are never accidentally baked into a pushed image layer.
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── FastAPI backend ────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: pixel2mesh-backend:latest
+    container_name: pixel2mesh-backend
+    restart: unless-stopped
+
+    environment:
+      P2M_WEIGHTS_PATH:    /app/ml/weights/p2m_best_model_only.pt
+      P2M_ELLIPSOID_DIR:   /app/ml/assets/ellipsoid
+      P2M_FRAMING_PATH:    /app/ml/assets/framing.json
+      P2M_NORMALIZE_UPLOADS: "true"
+
+    volumes:
+      # Checkpoint – read-only mount so the container cannot overwrite it
+      - ./ml/weights/p2m_best_model_only.pt:/app/ml/weights/p2m_best_model_only.pt:ro
+      # Preset images + ground-truth .dat files
+      - ./backend/static/presets:/app/backend/static/presets:ro
+      # Generated meshes + uploaded images persist across restarts
+      - media_data:/app/backend/media
+
+    # The model takes ~30-60 s to load on first start; allow 90 s before
+    # nginx starts routing traffic to it.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+    networks:
+      - app_net
+
+  # ── Nginx + React frontend ─────────────────────────────────────────────────
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    image: pixel2mesh-frontend:latest
+    container_name: pixel2mesh-frontend
+    restart: unless-stopped
+
+    ports:
+      - "80:80"
+
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    networks:
+      - app_net
+
+# ── Shared resources ──────────────────────────────────────────────────────────
+networks:
+  app_net:
+    driver: bridge
+
+volumes:
+  # Named volume keeps uploaded images and generated meshes across image rebuilds
+  media_data:

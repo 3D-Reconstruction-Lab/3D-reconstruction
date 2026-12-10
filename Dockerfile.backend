@@ -1,0 +1,55 @@
+# ── Pixel2Mesh Backend ─────────────────────────────────────────────────────
+# CPU-only production image.  Uses python:3.11-slim to keep the final layer
+# reasonably small while still having all C libraries trimesh / scipy need.
+# ───────────────────────────────────────────────────────────────────────────
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# System libraries required at runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        libglib2.0-0 \
+        libgomp1 \
+        libgl1 \
+        libglib2.0-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── 1. Install CPU-only PyTorch FIRST so pip never pulls CUDA wheels ────────
+# Using pinned versions that are available on the cpu wheel index.
+RUN pip install --no-cache-dir \
+        torch==2.5.1+cpu \
+        torchvision==0.20.1+cpu \
+        --index-url https://download.pytorch.org/whl/cpu
+
+# ── 2. Install remaining Python dependencies ────────────────────────────────
+# Strip torch/torchvision lines (already installed above) so pip does not
+# re-download them from PyPI and accidentally pull CUDA variants.
+COPY backend/requirements.txt /tmp/requirements.txt
+RUN grep -vE "^torch|^torchvision" /tmp/requirements.txt > /tmp/req_other.txt \
+    && pip install --no-cache-dir -r /tmp/req_other.txt
+
+# ── 3. Copy application source code ────────────────────────────────────────
+# ml/weights/ is intentionally excluded from the image (see .dockerignore).
+# The checkpoint is bind-mounted from the host at runtime via docker-compose.
+COPY backend/ /app/backend/
+COPY ml/ /app/ml/
+
+# ── 4. Runtime configuration ────────────────────────────────────────────────
+ENV PYTHONPATH=/app
+ENV P2M_WEIGHTS_PATH=/app/ml/weights/p2m_best_model_only.pt
+ENV P2M_ELLIPSOID_DIR=/app/ml/assets/ellipsoid
+ENV P2M_FRAMING_PATH=/app/ml/assets/framing.json
+# Disable normalisation warnings when framing.json not found (graceful)
+ENV P2M_NORMALIZE_UPLOADS=true
+# Single uvicorn worker – CPU inference is not thread-safe across workers
+ENV UVICORN_WORKERS=1
+
+EXPOSE 8000
+
+# No --reload in production
+CMD ["uvicorn", "backend.app.main:app", \
+     "--host", "0.0.0.0", \
+     "--port", "8000", \
+     "--workers", "1", \
+     "--log-level", "info"]

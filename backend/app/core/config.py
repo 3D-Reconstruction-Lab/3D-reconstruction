@@ -43,7 +43,7 @@ class Settings(BaseModel):
     )
     NORMALIZE_UPLOADS: bool = _env_bool("P2M_NORMALIZE_UPLOADS", True)
     FRAMING_BG_THRESHOLD: float = float(os.getenv("P2M_FRAMING_BG_THRESHOLD", "30.0"))
-    USE_REMBG: bool = _env_bool("P2M_USE_REMBG", False)
+    USE_REMBG: bool = _env_bool("P2M_USE_REMBG", True)
     
     # Presets & Limits
     PRESETS_DIR: Path = BACKEND_DIR / "static" / "presets"

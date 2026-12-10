@@ -154,17 +154,17 @@ export default function UploadPanel({
         )}
       </div>
 
-      {/* Auto-frame toggle */}
+      {/* Background removal & gallery framing toggle */}
       <div className="flex items-start justify-between gap-3 p-3 rounded-xl bg-slate-950/40 border border-slate-800/80">
         <div>
           <label
             htmlFor="auto-frame-toggle"
             className="text-xs font-medium text-slate-200 cursor-pointer block"
           >
-            Auto-frame photo
+            Background removal &amp; framing
           </label>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            Crops, centers and rescales the object to match the training images. Needs a plain background.
+            Removes background (rembg), places on white, and scales to match gallery images.
           </p>
         </div>
         <input

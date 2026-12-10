@@ -116,6 +116,7 @@ class ReconstructionService:
         image_path: Path,
         preset_id: Optional[str],
         normalize: bool,
+        category: Optional[str] = None,
     ):
         """Run optional auto-framing normalization and Pixel2Mesh prediction in a worker thread."""
         img_pil = Image.open(image_path)
@@ -161,6 +162,7 @@ class ReconstructionService:
                 size=224,
                 bg_threshold=settings.FRAMING_BG_THRESHOLD,
                 use_rembg=settings.USE_REMBG,
+                category=category,
             )
             norm_info = {
                 "available": True,
@@ -202,6 +204,7 @@ class ReconstructionService:
             image_path,
             preset_id,
             normalize,
+            category,
         )
 
         for verts, _ in stage_outputs:

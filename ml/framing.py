@@ -10,6 +10,19 @@ from PIL import Image
 from scipy import ndimage
 
 
+_REMBG_SESSION = None
+
+
+def _get_rembg_session():
+    """Lazily initialize and cache the rembg ONNX session."""
+    global _REMBG_SESSION
+    if _REMBG_SESSION is None:
+        import rembg  # noqa: PLC0415
+
+        _REMBG_SESSION = rembg.new_session("u2net")
+    return _REMBG_SESSION
+
+
 class FramingError(Exception):
     """Raised when an uploaded photo cannot be cleanly separated from its background."""
 
@@ -41,6 +54,7 @@ def normalize_photo(
     size: int = 224,
     bg_threshold: float = 30.0,
     use_rembg: bool = False,
+    category: Optional[str] = None,
 ) -> tuple[Image.Image, dict]:
     """
     Re-frame an uploaded image to match ShapeNetP2M training render framing.
@@ -57,13 +71,18 @@ def normalize_photo(
     has_transparency = float((alpha < 250).mean()) > 0.01
     bg_color: Optional[list[int]] = None
 
+    if not has_transparency and float(rgb.std()) < 1.0:
+        raise FramingError("No object found. Use a photo with a plain, uniform background.")
+
+    rembg_alpha: Optional[np.ndarray] = None
     if use_rembg:
         try:
             import rembg  # noqa: PLC0415
 
-            removed = rembg.remove(rgba)
+            removed = rembg.remove(rgba, session=_get_rembg_session())
             rembg_arr = np.asarray(removed, dtype=np.uint8)
-            raw_mask = rembg_arr[..., 3] > 127
+            rembg_alpha = rembg_arr[..., 3]
+            raw_mask = rembg_alpha > 127
         except ImportError:
             # Fall back to standard mask if rembg is not installed
             use_rembg = False
@@ -120,7 +139,11 @@ def normalize_photo(
 
     # Composite cropped foreground onto pure white
     crop_rgb = rgb[y0:y1, x0:x1, :]
-    if has_transparency and not use_rembg:
+    if use_rembg and rembg_alpha is not None:
+        crop_alpha = (
+            rembg_alpha[y0:y1, x0:x1, None].astype(np.float32) / 255.0
+        ) * kept_mask[y0:y1, x0:x1, None].astype(np.float32)
+    elif has_transparency and not use_rembg:
         crop_alpha = (alpha[y0:y1, x0:x1, None].astype(np.float32) / 255.0) * kept_mask[y0:y1, x0:x1, None].astype(np.float32)
     else:
         crop_alpha = kept_mask[y0:y1, x0:x1, None].astype(np.float32)
@@ -128,9 +151,17 @@ def normalize_photo(
     composited = crop_rgb * crop_alpha + 255.0 * (1.0 - crop_alpha)
     crop_img = Image.fromarray(np.clip(composited, 0, 255).astype(np.uint8), mode="RGB")
 
+    # Use per-category framing if available so scaling matches gallery renders
+    cat_key = category.lower() if category else None
+    cat_framing = (
+        framing.get("per_category", {}).get(cat_key, framing)
+        if cat_key
+        else framing
+    )
+
     # Resize so larger side equals fraction * size
     crop_w, crop_h = x1 - x0, y1 - y0
-    target_fraction = float(framing["fraction"])
+    target_fraction = float(cat_framing.get("fraction", framing["fraction"]))
     scale = (target_fraction * size) / float(max(crop_w, crop_h))
     new_w = max(1, min(size, int(round(crop_w * scale))))
     new_h = max(1, min(size, int(round(crop_h * scale))))
@@ -139,8 +170,8 @@ def normalize_photo(
     resized = crop_img.resize((new_w, new_h), resample=resampling)
 
     # Paste onto white canvas centered at (0.5 + dx, 0.5 + dy), clamped so nothing is cut off
-    dx = float(framing.get("dx", 0.0))
-    dy = float(framing.get("dy", 0.0))
+    dx = float(cat_framing.get("dx", framing.get("dx", 0.0)))
+    dy = float(cat_framing.get("dy", framing.get("dy", 0.0)))
     cx = (0.5 + dx) * size
     cy = (0.5 + dy) * size
     paste_x = int(round(cx - new_w / 2.0))
