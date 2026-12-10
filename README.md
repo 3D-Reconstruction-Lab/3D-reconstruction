@@ -1,4 +1,4 @@
-# Crane — 3D Object Reconstruction & Studio
+# Crane - 3D Object Reconstruction & Studio
 
 Interactive full-stack application for single-image 3D mesh reconstruction and scene staging, powered by **Pixel2Mesh: Generating 3D Mesh Models from Single RGB Images (ECCV 2018)**.
 
