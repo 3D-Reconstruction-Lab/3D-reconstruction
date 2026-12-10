@@ -28,6 +28,8 @@ The system utilizes a coarse-to-fine Graph Convolutional Network (GCN) with perc
   - **5 Offline Scene Templates**: Switch between `Studio`, `Living room`, `Office`, `Showroom`, and `Outdoor` with procedural IBL (`RoomEnvironment` + `PMREMGenerator`), soft shadows, and seamless fog.
   - **History, Save & Export**: Undo/redo (`Ctrl/Cmd+Z`), browser & `.json` scene save/load, PNG screenshot capture, and combined `.GLB` scene export.
 
+<img width="1710" height="983" alt="Screenshot 2026-12-10 at 2 07 11 PM" src="https://github.com/user-attachments/assets/d5e594b7-f19f-4730-b135-e86612c23ca7" />
+
 ---
 
 ## Architecture & Pipeline
