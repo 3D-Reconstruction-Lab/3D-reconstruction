@@ -6,6 +6,7 @@ import StudioViewer from './components/StudioViewer';
 import StudioPanel from './components/StudioPanel';
 import StudioWorkspace from './components/StudioWorkspace';
 import LandingPage from './components/LandingPage';
+import CraneLogo from './components/CraneLogo';
 import UploadPanel from './components/UploadPanel';
 import MetricsCard from './components/MetricsCard';
 // import PipelineStepper from './components/PipelineStepper';
@@ -289,11 +290,11 @@ export default function App() {
         };
         const clonedEdits = src.meshEdits
           ? Object.fromEntries(
-              Object.entries(src.meshEdits).map(([k, v]) => [
-                k,
-                v instanceof Float32Array ? new Float32Array(v) : new Float32Array(v),
-              ])
-            )
+            Object.entries(src.meshEdits).map(([k, v]) => [
+              k,
+              v instanceof Float32Array ? new Float32Array(v) : new Float32Array(v),
+            ])
+          )
           : null;
         const cloned = {
           ...src,
@@ -354,9 +355,9 @@ export default function App() {
           prev.map((item) =>
             item.id === id
               ? {
-                  ...item,
-                  meshEdits: { ...(item.meshEdits || {}), [meshKey]: positions },
-                }
+                ...item,
+                meshEdits: { ...(item.meshEdits || {}), [meshKey]: positions },
+              }
               : item
           ),
         recordHistory
@@ -433,11 +434,11 @@ export default function App() {
     itemsList.map((item) =>
       item.meshEdits
         ? {
-            ...item,
-            meshEdits: Object.fromEntries(
-              Object.entries(item.meshEdits).map(([k, v]) => [k, Array.from(v)])
-            ),
-          }
+          ...item,
+          meshEdits: Object.fromEntries(
+            Object.entries(item.meshEdits).map(([k, v]) => [k, Array.from(v)])
+          ),
+        }
         : item
     );
 
@@ -445,11 +446,11 @@ export default function App() {
     itemsList.map((item) =>
       item.meshEdits
         ? {
-            ...item,
-            meshEdits: Object.fromEntries(
-              Object.entries(item.meshEdits).map(([k, v]) => [k, new Float32Array(v)])
-            ),
-          }
+          ...item,
+          meshEdits: Object.fromEntries(
+            Object.entries(item.meshEdits).map(([k, v]) => [k, new Float32Array(v)])
+          ),
+        }
         : item
     );
 
@@ -599,9 +600,9 @@ export default function App() {
             className="flex items-center gap-1.5 px-1.5 h-6 rounded-[var(--radius)] hover:bg-[var(--bg-hover)] text-[var(--text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             title="Back to landing page"
           >
-            <Box className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <CraneLogo className="w-4 h-4 text-[var(--accent)]" />
             <span className="font-semibold text-[12px] tracking-tight text-white">
-              Pixel2Mesh
+              Crane
             </span>
           </button>
 
@@ -840,7 +841,7 @@ export default function App() {
 
       {/* Bottom 24px Status Bar (with pinned footer text) */}
       <footer className="h-6 px-2.5 border-t border-[var(--border)] bg-[var(--bg-panel)] flex items-center justify-between text-[11px] text-[var(--text-muted)] flex-shrink-0">
-        <span>Pixel2Mesh 3D Reconstruction — Single Image to Triangular Mesh (ECCV 2018)</span>
+        <span>Crane - Single Image to Triangular Mesh (Pixel2Mesh, ECCV 2018)</span>
         <span className="hidden sm:inline font-mono text-[10px]">
           W Wireframe · R Reset Camera
         </span>

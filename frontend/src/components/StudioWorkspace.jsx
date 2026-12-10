@@ -11,6 +11,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import StudioViewer from './StudioViewer';
+import CraneLogo from './CraneLogo';
 import StudioPanel from './StudioPanel';
 import UploadPanel from './UploadPanel';
 import SegmentedControl from './ui/SegmentedControl';
@@ -379,9 +380,9 @@ export default function StudioWorkspace({
             className="flex items-center gap-1.5 px-1.5 h-6 rounded-[var(--radius)] hover:bg-[var(--bg-hover)] text-[var(--text)]"
             title="Back to landing page"
           >
-            <Box className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <CraneLogo className="w-4 h-4 text-[var(--accent)]" />
             <span className="font-semibold text-[12px] tracking-tight text-white">
-              Pixel2Mesh
+              Crane
             </span>
           </button>
 

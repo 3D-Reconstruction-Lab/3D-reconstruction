@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { ArrowRight, Layers, Box } from 'lucide-react';
+import CraneLogo from './CraneLogo';
 
 const STATUS = {
   connected: { dot: 'bg-emerald-400', label: 'Model ready' },
@@ -44,7 +45,7 @@ const STUDIO = [
 
 const FAQ = [
   {
-    q: 'What is Pixel2Mesh Studio?',
+    q: 'What is Crane?',
     a: 'A web app that turns a single photo into a 3D mesh. It runs a Pixel2Mesh model (ECCV 2018) on our backend and shows the result in a viewer and scene editor in your browser.',
   },
   {
@@ -202,11 +203,11 @@ export default function LandingPage({ onStartModeling, onOpenStudio, serverStatu
       <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-7 h-7 rounded-lg bg-slate-900 border border-slate-700 flex items-center justify-center">
-              <Box className="w-3.5 h-3.5 text-blue-400" aria-hidden="true" />
+            <div className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700 flex items-center justify-center text-white">
+              <CraneLogo className="w-5 h-5" />
             </div>
-            <span className="text-sm font-semibold tracking-tight text-slate-100">
-              Pixel2Mesh Studio
+            <span className="text-lg font-semibold tracking-tight text-slate-100">
+              Crane
             </span>
           </div>
 
@@ -243,7 +244,7 @@ export default function LandingPage({ onStartModeling, onOpenStudio, serverStatu
             </h1>
 
             <p className="text-base sm:text-lg text-slate-400 leading-relaxed max-w-md">
-              Upload a picture of a plane, a car or a chair. Pixel2Mesh Studio builds the 3D model,
+              Upload a picture of a plane, a car or a chair. Crane builds the 3D model,
               then lets you light it, arrange it and export it.
             </p>
 
@@ -419,7 +420,7 @@ export default function LandingPage({ onStartModeling, onOpenStudio, serverStatu
       </section>
 
       <footer className="border-t border-slate-800/80 bg-slate-950 py-6 px-6 text-center text-xs text-slate-500">
-        Pixel2Mesh Studio. Based on &ldquo;Pixel2Mesh: Generating 3D Mesh Models from Single RGB
+        Crane. Based on &ldquo;Pixel2Mesh: Generating 3D Mesh Models from Single RGB
         Images&rdquo; (ECCV 2018).
       </footer>
     </div>

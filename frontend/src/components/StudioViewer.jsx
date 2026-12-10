@@ -1238,7 +1238,7 @@ const StudioViewer = forwardRef(function StudioViewer(
     setExportingGlb(true);
 
     const exportGroup = new THREE.Group();
-    exportGroup.name = 'Pixel2MeshStudioScene';
+    exportGroup.name = 'CraneStudioScene';
 
     for (const group of loadedGroupsRef.current.values()) {
       if (!group.visible) continue;
@@ -1278,7 +1278,7 @@ const StudioViewer = forwardRef(function StudioViewer(
   const handleExportSceneObj = useCallback(() => {
     if (loadedGroupsRef.current.size === 0) return;
     const exportGroup = new THREE.Group();
-    exportGroup.name = 'Pixel2MeshStudioScene';
+    exportGroup.name = 'CraneStudioScene';
 
     for (const group of loadedGroupsRef.current.values()) {
       if (!group.visible) continue;
