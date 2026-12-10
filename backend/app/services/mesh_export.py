@@ -21,7 +21,21 @@ def export_mesh_files(
     vertices_arr = np.asarray(vertices, dtype=np.float32)
 
     mesh = trimesh.Trimesh(vertices=vertices_arr, faces=faces_arr, process=False)
-    
+
+    # Fix face winding so all triangles have consistent outward orientation
+    trimesh.repair.fix_winding(mesh)
+    center = mesh.vertices.mean(axis=0)
+    outward_frac = ((mesh.face_normals * (mesh.triangles_center - center)).sum(axis=1) > 0).mean()
+    if outward_frac < 0.5:
+        mesh.faces = mesh.faces[:, ::-1]
+
+    # Apply light Taubin smoothing to remove high-frequency striping/ridging without shrinking
+    trimesh.smoothing.filter_taubin(mesh, lamb=0.5, nu=-0.53, iterations=3)
+
+    # Recompute smooth vertex normals before export
+    mesh.fix_normals()
+    _ = mesh.vertex_normals
+
     # Export OBJ
     mesh.export(str(obj_path))
 

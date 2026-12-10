@@ -82,7 +82,7 @@ export default function LandingPage({ onStartModeling, onOpenStudio, serverStatu
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 50);
-    camera.position.set(0, 0.35, 3.8);
+    camera.position.set(0, 0.3, 4.9);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
@@ -221,15 +221,10 @@ export default function LandingPage({ onStartModeling, onOpenStudio, serverStatu
               Questions
             </a>
 
-            <span className="hidden sm:flex items-center gap-2 text-xs text-slate-400">
-              <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
-              {status.label}
-            </span>
-
             <button
               type="button"
               onClick={onStartModeling}
-              className="px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-white text-slate-950 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="px-3.5 py-1.5 rounded-lg bg-blue-500 hover:bg-blue-600 text-white text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               Open app
             </button>
@@ -256,7 +251,7 @@ export default function LandingPage({ onStartModeling, onOpenStudio, serverStatu
               <button
                 type="button"
                 onClick={onStartModeling}
-                className="px-5 py-3 rounded-xl bg-slate-100 hover:bg-white text-slate-950 text-sm font-semibold flex items-center gap-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="px-5 py-3 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-semibold flex items-center gap-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
                 <span>Turn a photo into 3D</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -278,7 +273,7 @@ export default function LandingPage({ onStartModeling, onOpenStudio, serverStatu
           </div>
 
           <div className="lg:col-span-6">
-            <div className="relative w-full aspect-square max-h-[500px] rounded-2xl border border-slate-800 bg-slate-900/40 overflow-hidden">
+            <div className="relative w-full h-[min(60vh,520px)] min-h-[320px] rounded-2xl border border-slate-800 bg-slate-900/40 overflow-hidden">
               <div
                 aria-hidden="true"
                 className="absolute inset-0 opacity-[0.07] pointer-events-none"
@@ -289,10 +284,10 @@ export default function LandingPage({ onStartModeling, onOpenStudio, serverStatu
                 }}
               />
               <div ref={canvasHostRef} className="w-full h-full relative z-10" />
-              <p className="absolute bottom-4 left-4 z-20 pointer-events-none text-xs text-slate-500">
-                A sphere, bent into shape. Move your cursor to look around.
-              </p>
             </div>
+            <p className="mt-3 text-xs text-slate-500">
+              A sphere, bent into shape. Move your cursor to look around.
+            </p>
           </div>
         </div>
       </section>
@@ -406,7 +401,7 @@ export default function LandingPage({ onStartModeling, onOpenStudio, serverStatu
             <button
               type="button"
               onClick={onStartModeling}
-              className="px-5 py-3 rounded-xl bg-slate-100 hover:bg-white text-slate-950 text-sm font-semibold flex items-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="px-5 py-3 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-semibold flex items-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <span>Turn a photo into 3D</span>
               <ArrowRight className="w-4 h-4" aria-hidden="true" />

@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useImperativeHandle, forwardRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import {
   Move,
   RotateCw,
@@ -21,7 +22,12 @@ import {
   ArrowDownToLine,
   Copy,
   FileDown,
+  Axis3d,
+  Grid3x3,
 } from 'lucide-react';
+import AxisGizmo from './AxisGizmo';
+import SegmentedControl from './ui/SegmentedControl';
+import IconButton from './ui/IconButton';
 import {
   loadModelObject,
   applyMeshMaterial,
@@ -29,6 +35,11 @@ import {
   computeGroundedTransform,
   snapObjectToFloor,
 } from '../lib/meshUtils';
+import {
+  buildMeshEditCache,
+  computeGroupWeights,
+  applyWeightVertexColors,
+} from '../lib/softEditUtils';
 
 const STUDIO_CLAY_COLOR = 0xa8a29e;
 
@@ -36,11 +47,11 @@ const SCENE_TEMPLATES = {
   studio: {
     id: 'studio',
     label: 'Studio',
-    background: 0xe2e8f0,
-    floor: 0xd1d5db,
+    background: 0x3d3d3d,
+    floor: 0x363636,
     lightColor: 0xffffff,
     lightIntensity: 1.65,
-    fillIntensity: 0.25,
+    fillIntensity: 0.3,
   },
   living: {
     id: 'living',
@@ -125,30 +136,73 @@ function createContactShadowTexture() {
   return texture;
 }
 
-export default function StudioViewer({
-  items = [],
-  selectedId = null,
-  onSelect,
-  template = 'studio',
-  onTemplateChange,
-  onRemoveItem,
-  onDuplicateItem,
-  onClearAll,
-  onUpdateItemTransform,
-  canUndo = false,
-  canRedo = false,
-  onUndo,
-  onRedo,
-}) {
+const StudioViewer = forwardRef(function StudioViewer(
+  {
+    items = [],
+    selectedId = null,
+    onSelect,
+    template = 'studio',
+    onTemplateChange,
+    onRemoveItem,
+    onDuplicateItem,
+    onClearAll,
+    onUpdateItemTransform,
+    canUndo = false,
+    canRedo = false,
+    onUndo,
+    onRedo,
+    // Blender-style controlled props
+    toolMode = 'translate', // 'select' | 'translate' | 'rotate' | 'scale' | 'soft'
+    studioMode = 'object', // 'object' | 'edit'
+    shadingMode = 'clay', // 'wireframe' | 'clay' | 'shaded'
+    onShadingModeChange,
+    wireframeOverlay = false,
+    onWireframeOverlayChange,
+    showGrid = true,
+    onShowGridChange,
+    showAxes = true,
+    onShowAxesChange,
+    groundSnap: groundSnapProp,
+    onGroundSnapChange,
+    gridSnap: gridSnapProp,
+    onGridSnapChange,
+    turntable: turntableProp,
+    onTurntableChange,
+    blenderHeader = true,
+    onViewportFocus,
+    onUpdateItemStats,
+    onMeshError,
+    // Phase 5: Soft-selection Edit Mode props
+    softFalloff = 'smooth',
+    softRadius = 0.35,
+    onSoftRadiusChange,
+    softConnectedOnly = false,
+    onUpdateMeshEdits,
+  },
+  ref
+) {
   const containerRef = useRef(null);
+  const axisGizmoRef = useRef(null);
 
-  const [renderMode, setRenderMode] = useState('clay'); // 'clay' | 'shaded'
-  const [wireframe, setWireframe] = useState(false);
-  const [transformMode, setTransformMode] = useState('translate'); // 'translate' | 'rotate' | 'scale'
-  const [groundSnap, setGroundSnap] = useState(true);
-  const [gridSnap, setGridSnap] = useState(false);
+  const [internalShadingMode, setInternalShadingMode] = useState('clay');
+  const [internalWireframeOverlay, setInternalWireframeOverlay] = useState(false);
+  const [internalGroundSnap, setInternalGroundSnap] = useState(true);
+  const [internalGridSnap, setInternalGridSnap] = useState(false);
+  const [internalTurntable, setInternalTurntable] = useState(false);
   const [loadingCount, setLoadingCount] = useState(0);
   const [exportingGlb, setExportingGlb] = useState(false);
+
+  const activeShadingMode = shadingMode ?? internalShadingMode;
+  const setActiveShadingMode = onShadingModeChange ?? setInternalShadingMode;
+  const activeWireframeOverlay = wireframeOverlay ?? internalWireframeOverlay;
+  const setActiveWireframeOverlay = onWireframeOverlayChange ?? setInternalWireframeOverlay;
+  const groundSnap = groundSnapProp ?? internalGroundSnap;
+  const setGroundSnap = onGroundSnapChange ?? setInternalGroundSnap;
+  const gridSnap = gridSnapProp ?? internalGridSnap;
+  const setGridSnap = onGridSnapChange ?? setInternalGridSnap;
+
+  const renderMode = activeShadingMode === 'shaded' ? 'shaded' : 'clay';
+  const wireframe = activeShadingMode === 'wireframe';
 
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
     if (typeof window !== 'undefined' && window.matchMedia) {
@@ -156,7 +210,8 @@ export default function StudioViewer({
     }
     return false;
   });
-  const [turntable, setTurntable] = useState(false);
+  const turntable = turntableProp ?? internalTurntable;
+  const setTurntable = onTurntableChange ?? setInternalTurntable;
 
   // Three.js refs
   const sceneRef = useRef(null);
@@ -167,6 +222,11 @@ export default function StudioViewer({
   const transformHelperRef = useRef(null);
   const floorMatRef = useRef(null);
   const gridHelperRef = useRef(null);
+  const axesHelperRef = useRef(null);
+  const selectionBoxHelperRef = useRef(null);
+  const softSphereRef = useRef(null);
+  const softDragRef = useRef(null);
+  const softHoverRef = useRef(null);
   const keyLightRef = useRef(null);
   const fillLightRef = useRef(null);
   const contactShadowRef = useRef({ geo: null, mat: null, tex: null });
@@ -180,9 +240,19 @@ export default function StudioViewer({
   const selectedIdRef = useRef(selectedId);
   const renderModeRef = useRef(renderMode);
   const wireframeRef = useRef(wireframe);
+  const wireframeOverlayRef = useRef(activeWireframeOverlay);
   const groundSnapRef = useRef(groundSnap);
   const onSelectRef = useRef(onSelect);
   const onUpdateTransformRef = useRef(onUpdateItemTransform);
+  const onUpdateItemStatsRef = useRef(onUpdateItemStats);
+  const onMeshErrorRef = useRef(onMeshError);
+  const onSoftRadiusChangeRef = useRef(onSoftRadiusChange);
+  const onUpdateMeshEditsRef = useRef(onUpdateMeshEdits);
+  const softFalloffRef = useRef(softFalloff);
+  const softRadiusRef = useRef(softRadius);
+  const softConnectedOnlyRef = useRef(softConnectedOnly);
+  const studioModeRef = useRef(studioMode);
+  const toolModeRef = useRef(toolMode);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -195,11 +265,17 @@ export default function StudioViewer({
   useEffect(() => {
     renderModeRef.current = renderMode;
     wireframeRef.current = wireframe;
-  }, [renderMode, wireframe]);
+    wireframeOverlayRef.current = activeWireframeOverlay;
+  }, [renderMode, wireframe, activeWireframeOverlay]);
 
   useEffect(() => {
     groundSnapRef.current = groundSnap;
   }, [groundSnap]);
+
+  useEffect(() => {
+    studioModeRef.current = studioMode;
+    toolModeRef.current = toolMode;
+  }, [studioMode, toolMode]);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
@@ -208,6 +284,19 @@ export default function StudioViewer({
   useEffect(() => {
     onUpdateTransformRef.current = onUpdateItemTransform;
   }, [onUpdateItemTransform]);
+
+  useEffect(() => {
+    onUpdateItemStatsRef.current = onUpdateItemStats;
+    onMeshErrorRef.current = onMeshError;
+  }, [onUpdateItemStats, onMeshError]);
+
+  useEffect(() => {
+    onSoftRadiusChangeRef.current = onSoftRadiusChange;
+    onUpdateMeshEditsRef.current = onUpdateMeshEdits;
+    softFalloffRef.current = softFalloff;
+    softRadiusRef.current = softRadius;
+    softConnectedOnlyRef.current = softConnectedOnly;
+  }, [onSoftRadiusChange, onUpdateMeshEdits, softFalloff, softRadius, softConnectedOnly]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -359,12 +448,49 @@ export default function StudioViewer({
     scene.add(floorMesh);
     floorMatRef.current = floorMat;
 
-    // Optional snap grid helper
-    const gridHelper = new THREE.GridHelper(10, 40, 0x64748b, 0x94a3b8);
+    // Grid helper
+    const gridHelper = new THREE.GridHelper(16, 32, 0x1a1a1a, 0x2a2a2a);
     gridHelper.position.y = 0.001;
-    gridHelper.visible = false;
+    gridHelper.visible = showGrid;
     scene.add(gridHelper);
     gridHelperRef.current = gridHelper;
+
+    // Axes helper
+    const axesHelper = new THREE.AxesHelper(2);
+    axesHelper.position.y = 0.002;
+    axesHelper.visible = showAxes;
+    scene.add(axesHelper);
+    axesHelperRef.current = axesHelper;
+
+    // Active object orange selection outline helper
+    const selectionBoxHelper = new THREE.BoxHelper(new THREE.Object3D(), 0xffaa44);
+    selectionBoxHelper.visible = false;
+    scene.add(selectionBoxHelper);
+    selectionBoxHelperRef.current = selectionBoxHelper;
+
+    // Soft-selection radius sphere indicator (Edit Mode)
+    const softSphereGroup = new THREE.Group();
+    const softSphereGeo = new THREE.SphereGeometry(1, 24, 16);
+    const softSphereMat = new THREE.MeshBasicMaterial({
+      color: 0xe87d0d,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+    });
+    const softSphereMesh = new THREE.Mesh(softSphereGeo, softSphereMat);
+    const softSphereWireMat = new THREE.MeshBasicMaterial({
+      color: 0xffaa44,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.25,
+      depthWrite: false,
+    });
+    const softSphereWire = new THREE.Mesh(softSphereGeo, softSphereWireMat);
+    softSphereGroup.add(softSphereMesh);
+    softSphereGroup.add(softSphereWire);
+    softSphereGroup.visible = false;
+    scene.add(softSphereGroup);
+    softSphereRef.current = softSphereGroup;
 
     // Shared procedural contact shadow disc for grounding objects
     const shadowTex = createContactShadowTexture();
@@ -376,26 +502,237 @@ export default function StudioViewer({
     });
     contactShadowRef.current = { geo: shadowGeo, mat: shadowMat, tex: shadowTex };
 
-    // Pointer click-to-select (ignoring orbit drags)
+    // Pointer click-to-select + Edit Mode soft-selection
     let pointerDownPos = { x: 0, y: 0 };
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
+    const tmpDir = new THREE.Vector3();
+    const tmpWorldPt = new THREE.Vector3();
+    const tmpLocalPt = new THREE.Vector3();
+    const tmpScale = new THREE.Vector3();
+    const tmpInvMat = new THREE.Matrix4();
+    const tmpPlaneHit = new THREE.Vector3();
+
+    const setPointerNdc = (e) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+    };
+
+    const getEditMeshes = () => {
+      const selId = selectedIdRef.current;
+      if (!selId || !loadedGroupsRef.current.has(selId)) return [];
+      const group = loadedGroupsRef.current.get(selId);
+      if (!group.visible) return [];
+      const meshes = [];
+      group.traverse((c) => {
+        if (c.isMesh && !c.userData?.isContactShadow && !c.userData?.isWireframeOverlay) {
+          meshes.push(c);
+        }
+      });
+      return meshes;
+    };
+
+    const findNearestVertexInHit = (hit) => {
+      const mesh = hit.object;
+      const posAttr = mesh.geometry.attributes.position;
+      if (!posAttr) return null;
+      mesh.updateMatrixWorld(true);
+      const face = hit.face;
+      const candidates = face ? [face.a, face.b, face.c] : [0];
+      let bestIdx = candidates[0];
+      let bestDistSq = Infinity;
+      for (const vi of candidates) {
+        tmpLocalPt.fromBufferAttribute(posAttr, vi);
+        tmpWorldPt.copy(tmpLocalPt).applyMatrix4(mesh.matrixWorld);
+        const d2 = tmpWorldPt.distanceToSquared(hit.point);
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestIdx = vi;
+        }
+      }
+      const pickedLocalPos = new THREE.Vector3().fromBufferAttribute(posAttr, bestIdx);
+      const pickedWorldPos = pickedLocalPos.clone().applyMatrix4(mesh.matrixWorld);
+      return { mesh, vertexIndex: bestIdx, pickedLocalPos, pickedWorldPos };
+    };
+
+    const getLocalRadius = (mesh, worldRadius) => {
+      mesh.getWorldScale(tmpScale);
+      const avgScale =
+        (Math.abs(tmpScale.x) + Math.abs(tmpScale.y) + Math.abs(tmpScale.z)) / 3 || 1;
+      return worldRadius / avgScale;
+    };
+
+    const updateHoverWeights = (hoverInfo) => {
+      if (!hoverInfo) {
+        if (softSphereRef.current) softSphereRef.current.visible = false;
+        return;
+      }
+      const { mesh, vertexIndex, pickedLocalPos, pickedWorldPos } = hoverInfo;
+      const radius = softRadiusRef.current;
+      if (softSphereRef.current) {
+        softSphereRef.current.position.copy(pickedWorldPos);
+        softSphereRef.current.scale.setScalar(radius);
+        softSphereRef.current.visible = true;
+      }
+      const cache = (mesh.userData.editCache ||= buildMeshEditCache(mesh.geometry));
+      const localRadius = getLocalRadius(mesh, radius);
+      const weights = computeGroupWeights(
+        cache,
+        mesh.geometry.attributes.position.array,
+        vertexIndex,
+        pickedLocalPos,
+        localRadius,
+        softFalloffRef.current,
+        softConnectedOnlyRef.current
+      );
+      applyWeightVertexColors(mesh.geometry, cache, weights);
+    };
 
     const handlePointerDown = (e) => {
+      onViewportFocus?.();
       pointerDownPos = { x: e.clientX, y: e.clientY };
+
+      if (studioModeRef.current === 'edit' && e.button === 0) {
+        setPointerNdc(e);
+        const editMeshes = getEditMeshes();
+        const hits = raycaster.intersectObjects(editMeshes, false);
+        if (hits.length > 0) {
+          const picked = findNearestVertexInHit(hits[0]);
+          if (picked) {
+            const { mesh, vertexIndex, pickedLocalPos, pickedWorldPos } = picked;
+            const posAttr = mesh.geometry.attributes.position;
+            const cache = (mesh.userData.editCache ||= buildMeshEditCache(mesh.geometry));
+            const startPositions = new Float32Array(posAttr.array);
+            const localRadius = getLocalRadius(mesh, softRadiusRef.current);
+            const weights = computeGroupWeights(
+              cache,
+              startPositions,
+              vertexIndex,
+              pickedLocalPos,
+              localRadius,
+              softFalloffRef.current,
+              softConnectedOnlyRef.current
+            );
+            applyWeightVertexColors(mesh.geometry, cache, weights);
+
+            camera.getWorldDirection(tmpDir).negate();
+            const dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+              tmpDir,
+              pickedWorldPos
+            );
+
+            controls.enabled = false;
+            softDragRef.current = {
+              itemId: selectedIdRef.current,
+              mesh,
+              cache,
+              startPositions,
+              weights,
+              startWorldPos: pickedWorldPos.clone(),
+              startLocalPos: pickedLocalPos.clone(),
+              dragPlane,
+            };
+          }
+        }
+      }
+    };
+
+    const handlePointerMove = (e) => {
+      if (studioModeRef.current !== 'edit') {
+        if (softSphereRef.current?.visible) softSphereRef.current.visible = false;
+        return;
+      }
+
+      const drag = softDragRef.current;
+      if (drag) {
+        setPointerNdc(e);
+        if (raycaster.ray.intersectPlane(drag.dragPlane, tmpPlaneHit)) {
+          const { mesh, cache, startPositions, weights, startWorldPos, startLocalPos } = drag;
+          mesh.updateMatrixWorld(true);
+          tmpInvMat.copy(mesh.matrixWorld).invert();
+          const endLocal = tmpPlaneHit.clone().applyMatrix4(tmpInvMat);
+          const localDeltaX = endLocal.x - startLocalPos.x;
+          const localDeltaY = endLocal.y - startLocalPos.y;
+          const localDeltaZ = endLocal.z - startLocalPos.z;
+
+          const posAttr = mesh.geometry.attributes.position;
+          const arr = posAttr.array;
+          for (let gid = 0; gid < cache.groupCount; gid++) {
+            const w = weights[gid];
+            if (w <= 0) continue;
+            const verts = cache.groupVertices[gid];
+            const dx = localDeltaX * w;
+            const dy = localDeltaY * w;
+            const dz = localDeltaZ * w;
+            for (let k = 0; k < verts.length; k++) {
+              const vi = verts[k];
+              arr[vi * 3] = startPositions[vi * 3] + dx;
+              arr[vi * 3 + 1] = startPositions[vi * 3 + 1] + dy;
+              arr[vi * 3 + 2] = startPositions[vi * 3 + 2] + dz;
+            }
+          }
+          posAttr.needsUpdate = true;
+          mesh.geometry.computeVertexNormals();
+          mesh.geometry.computeBoundingBox();
+          mesh.geometry.computeBoundingSphere();
+
+          if (softSphereRef.current) {
+            softSphereRef.current.position.copy(tmpPlaneHit);
+            softSphereRef.current.scale.setScalar(softRadiusRef.current);
+            softSphereRef.current.visible = true;
+          }
+        }
+        return;
+      }
+
+      // Hover preview in Edit Mode
+      setPointerNdc(e);
+      const editMeshes = getEditMeshes();
+      if (editMeshes.length === 0) {
+        softHoverRef.current = null;
+        if (softSphereRef.current) softSphereRef.current.visible = false;
+        return;
+      }
+      const hits = raycaster.intersectObjects(editMeshes, false);
+      if (hits.length > 0) {
+        const picked = findNearestVertexInHit(hits[0]);
+        softHoverRef.current = picked;
+        updateHoverWeights(picked);
+      } else {
+        softHoverRef.current = null;
+        if (softSphereRef.current) softSphereRef.current.visible = false;
+      }
     };
 
     const handlePointerUp = (e) => {
+      if (softDragRef.current) {
+        const { itemId, mesh } = softDragRef.current;
+        softDragRef.current = null;
+        controls.enabled = true;
+
+        const group = loadedGroupsRef.current.get(itemId);
+        if (group && groundSnapRef.current) {
+          snapObjectToFloor(group, 0);
+        }
+
+        const posAttr = mesh.geometry.attributes.position;
+        const snapshot = new Float32Array(posAttr.array);
+        mesh.userData.appliedEditRef = snapshot;
+        if (itemId && mesh.userData.meshKey && onUpdateMeshEditsRef.current) {
+          onUpdateMeshEditsRef.current(itemId, mesh.userData.meshKey, snapshot, true);
+        }
+        return;
+      }
+
+      if (studioModeRef.current === 'edit') return;
       if (isDraggingGizmoRef.current) return;
       const dx = e.clientX - pointerDownPos.x;
       const dy = e.clientY - pointerDownPos.y;
       if (Math.hypot(dx, dy) > 5) return;
 
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
-      raycaster.setFromCamera(pointerNdc, camera);
+      setPointerNdc(e);
       const selectableRoots = Array.from(loadedGroupsRef.current.values()).filter(
         (g) => g.visible
       );
@@ -414,8 +751,25 @@ export default function StudioViewer({
       onSelectRef.current?.(null);
     };
 
+    const handleWheel = (e) => {
+      if (studioModeRef.current !== 'edit') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const factor = e.deltaY < 0 ? 1.1 : 0.9;
+      const next = Math.min(3.0, Math.max(0.05, Math.round(softRadiusRef.current * factor * 100) / 100));
+      softRadiusRef.current = next;
+      onSoftRadiusChangeRef.current?.(next);
+      if (softHoverRef.current) {
+        updateHoverWeights(softHoverRef.current);
+      } else if (softSphereRef.current?.visible) {
+        softSphereRef.current.scale.setScalar(next);
+      }
+    };
+
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
+    renderer.domElement.addEventListener('pointermove', handlePointerMove);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);
+    renderer.domElement.addEventListener('wheel', handleWheel, { passive: false, capture: true });
 
     // ResizeObserver for responsive canvas
     const resizeObserver = new ResizeObserver((entries) => {
@@ -436,6 +790,10 @@ export default function StudioViewer({
     const animate = () => {
       animId = requestAnimationFrame(animate);
       controls.update();
+      if (selectionBoxHelperRef.current?.visible) {
+        selectionBoxHelperRef.current.update();
+      }
+      axisGizmoRef.current?.update(camera.quaternion);
       renderer.render(scene, camera);
     };
     animate();
@@ -444,7 +802,9 @@ export default function StudioViewer({
       cancelAnimationFrame(animId);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
+      renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
+      renderer.domElement.removeEventListener('wheel', handleWheel, { capture: true });
 
       transformControls.removeEventListener('dragging-changed', handleDraggingChanged);
       transformControls.removeEventListener('objectChange', handleObjectChange);
@@ -461,6 +821,11 @@ export default function StudioViewer({
       floorGeo.dispose();
       floorMat.dispose();
       gridHelper.dispose();
+      axesHelper.dispose();
+      selectionBoxHelper.dispose();
+      softSphereGeo.dispose();
+      softSphereMat.dispose();
+      softSphereWireMat.dispose();
       shadowGeo.dispose();
       shadowMat.dispose();
       shadowTex.dispose();
@@ -502,11 +867,25 @@ export default function StudioViewer({
     }
   }, [turntable, prefersReducedMotion]);
 
+  // Sync Grid & Axes visibility
+  useEffect(() => {
+    if (gridHelperRef.current) {
+      gridHelperRef.current.visible = showGrid || gridSnap;
+    }
+    if (axesHelperRef.current) {
+      axesHelperRef.current.visible = showAxes;
+    }
+  }, [showGrid, showAxes, gridSnap]);
+
   // Sync TransformControls mode & Grid Snapping
   useEffect(() => {
     const tc = transformControlsRef.current;
     if (!tc) return;
-    tc.setMode(transformMode);
+    const validMode =
+      toolMode === 'translate' || toolMode === 'rotate' || toolMode === 'scale'
+        ? toolMode
+        : 'translate';
+    tc.setMode(validMode);
     if (gridSnap) {
       tc.setTranslationSnap(0.25);
       tc.setRotationSnap(THREE.MathUtils.degToRad(15));
@@ -516,12 +895,9 @@ export default function StudioViewer({
       tc.setRotationSnap(null);
       tc.setScaleSnap(null);
     }
-    if (gridHelperRef.current) {
-      gridHelperRef.current.visible = gridSnap;
-    }
-  }, [transformMode, gridSnap]);
+  }, [toolMode, gridSnap]);
 
-  // Sync TransformControls attachment to selectedId & visibility
+  // Sync TransformControls attachment to selectedId, visibility, toolMode, and studioMode
   useEffect(() => {
     const tc = transformControlsRef.current;
     const helper = transformHelperRef.current;
@@ -529,27 +905,82 @@ export default function StudioViewer({
 
     const selectedItem = items.find((i) => i.id === selectedId);
     const isVisible = selectedItem ? selectedItem.visible !== false : false;
+    const showGizmo =
+      studioMode === 'object' &&
+      (toolMode === 'translate' || toolMode === 'rotate' || toolMode === 'scale');
 
     if (selectedId && isVisible && loadedGroupsRef.current.has(selectedId)) {
       const targetGroup = loadedGroupsRef.current.get(selectedId);
-      tc.attach(targetGroup);
-      helper.visible = true;
+      if (selectionBoxHelperRef.current) {
+        selectionBoxHelperRef.current.setFromObject(targetGroup);
+        selectionBoxHelperRef.current.visible = true;
+      }
+      if (showGizmo) {
+        tc.attach(targetGroup);
+        helper.visible = true;
+      } else {
+        tc.detach();
+        helper.visible = false;
+      }
     } else {
+      if (selectionBoxHelperRef.current) {
+        selectionBoxHelperRef.current.visible = false;
+      }
       tc.detach();
       helper.visible = false;
     }
-  }, [selectedId, items]);
+  }, [selectedId, items, toolMode, studioMode]);
 
-  // Sync Material mode & Wireframe across all placed objects
+  // Sync OrbitControls zoom & soft sphere visibility with studioMode
   useEffect(() => {
-    for (const group of loadedGroupsRef.current.values()) {
+    if (controlsRef.current) {
+      controlsRef.current.enableZoom = studioMode !== 'edit';
+    }
+    if (studioMode !== 'edit' && softSphereRef.current) {
+      softSphereRef.current.visible = false;
+    }
+  }, [studioMode]);
+
+  // Sync Material mode, Wireframe, Wireframe Overlay & Edit Mode vertexColors
+  useEffect(() => {
+    const showOverlay = !wireframe && (activeWireframeOverlay || studioMode === 'edit');
+    for (const [id, group] of loadedGroupsRef.current.entries()) {
+      const isEditTarget = studioMode === 'edit' && id === selectedId;
       group.traverse((child) => {
-        if (child.isMesh && !child.userData.isContactShadow) {
-          applyMeshMaterial(child, renderMode, wireframe, STUDIO_CLAY_COLOR);
+        if (child.isMesh && !child.userData.isContactShadow && !child.userData.isWireframeOverlay) {
+          const vertCount = child.geometry?.attributes?.position?.count || 0;
+          const useVC = isEditTarget && vertCount <= 200000;
+          if (useVC) {
+            const cache = (child.userData.editCache ||= buildMeshEditCache(child.geometry));
+            applyWeightVertexColors(child.geometry, cache, null);
+          }
+          applyMeshMaterial(child, renderMode, wireframe, STUDIO_CLAY_COLOR, useVC);
+          let overlay = child.children.find((c) => c.userData?.isWireframeOverlay);
+          if (showOverlay) {
+            if (!overlay) {
+              const overlayMat = new THREE.MeshBasicMaterial({
+                color: 0x111111,
+                wireframe: true,
+                transparent: true,
+                opacity: 0.25,
+                depthTest: true,
+                polygonOffset: true,
+                polygonOffsetFactor: -1,
+                polygonOffsetUnits: -1,
+              });
+              overlay = new THREE.Mesh(child.geometry, overlayMat);
+              overlay.userData.isWireframeOverlay = true;
+              overlay.raycast = () => {};
+              child.add(overlay);
+            }
+            overlay.visible = true;
+          } else if (overlay) {
+            overlay.visible = false;
+          }
         }
       });
     }
-  }, [renderMode, wireframe]);
+  }, [renderMode, wireframe, activeWireframeOverlay, studioMode, selectedId]);
 
   // Sync items list -> Three.js scene (add, remove, visibility, numerical transforms)
   useEffect(() => {
@@ -593,6 +1024,32 @@ export default function StudioViewer({
           group.scale.fromArray(item.transform.scale);
           group.updateMatrixWorld(true);
         }
+
+        // Sync vertex edits (undo/redo, reset mesh, load scene)
+        if (!softDragRef.current) {
+          let geometryChanged = false;
+          group.traverse((child) => {
+            if (child.isMesh && child.userData?.meshKey && child.userData?.originalPositions) {
+              const targetEdit = item.meshEdits?.[child.userData.meshKey] || null;
+              if (targetEdit !== child.userData.appliedEditRef) {
+                const srcArr = targetEdit || child.userData.originalPositions;
+                const posAttr = child.geometry.attributes.position;
+                if (posAttr && srcArr.length === posAttr.array.length) {
+                  posAttr.array.set(srcArr);
+                  posAttr.needsUpdate = true;
+                  child.geometry.computeVertexNormals();
+                  child.geometry.computeBoundingBox();
+                  child.geometry.computeBoundingSphere();
+                  child.userData.appliedEditRef = targetEdit;
+                  geometryChanged = true;
+                }
+              }
+            }
+          });
+          if (geometryChanged && groundSnapRef.current) {
+            snapObjectToFloor(group, 0);
+          }
+        }
       }
     }
 
@@ -614,10 +1071,40 @@ export default function StudioViewer({
           return;
         }
 
+        let totalVerts = 0;
+        let totalFaces = 0;
+        let meshIdx = 0;
+        const showOverlay =
+          !wireframeRef.current &&
+          (wireframeOverlayRef.current || studioModeRef.current === 'edit');
+
         loadedObj.traverse((child) => {
           if (child.isMesh && child.geometry) {
+            const meshKey = `mesh-${meshIdx++}`;
+            child.userData.meshKey = meshKey;
+            const posAttr = child.geometry.attributes.position;
+            if (posAttr) {
+              child.userData.originalPositions = new Float32Array(posAttr.array);
+              const existingEdit = item.meshEdits?.[meshKey] || null;
+              if (existingEdit && existingEdit.length === posAttr.array.length) {
+                posAttr.array.set(existingEdit);
+                posAttr.needsUpdate = true;
+                child.geometry.computeVertexNormals();
+                child.geometry.computeBoundingBox();
+                child.geometry.computeBoundingSphere();
+                child.userData.appliedEditRef = existingEdit;
+              } else {
+                child.userData.appliedEditRef = null;
+              }
+              totalVerts += posAttr.count;
+            }
             if (!child.geometry.attributes.normal) {
               child.geometry.computeVertexNormals();
+            }
+            if (child.geometry.index) {
+              totalFaces += Math.floor(child.geometry.index.count / 3);
+            } else if (posAttr) {
+              totalFaces += Math.floor(posAttr.count / 3);
             }
             child.castShadow = true;
             child.receiveShadow = true;
@@ -627,10 +1114,26 @@ export default function StudioViewer({
               wireframeRef.current,
               STUDIO_CLAY_COLOR
             );
+            if (showOverlay) {
+              const overlayMat = new THREE.MeshBasicMaterial({
+                color: 0x111111,
+                wireframe: true,
+                transparent: true,
+                opacity: 0.25,
+                depthTest: true,
+                polygonOffset: true,
+                polygonOffsetFactor: -1,
+                polygonOffsetUnits: -1,
+              });
+              const overlay = new THREE.Mesh(child.geometry, overlayMat);
+              overlay.userData.isWireframeOverlay = true;
+              overlay.raycast = () => {};
+              child.add(overlay);
+            }
           }
         });
 
-        const norm = computeGroundedTransform(loadedObj, 1.2);
+        const norm = computeGroundedTransform(loadedObj, item.targetSize || 1.2);
         loadedObj.scale.setScalar(norm.scale);
         loadedObj.position.copy(norm.position);
 
@@ -662,6 +1165,9 @@ export default function StudioViewer({
           if (groundSnapRef.current) {
             snapObjectToFloor(wrapper, 0);
           }
+        } else if (item.centerAtOrigin) {
+          wrapper.position.set(0, 0, 0);
+          snapObjectToFloor(wrapper, 0);
         } else {
           const slotIdx =
             typeof item.slotIndex === 'number'
@@ -676,6 +1182,13 @@ export default function StudioViewer({
         loadedGroupsRef.current.set(item.id, wrapper);
         onSelectRef.current?.(item.id);
 
+        if (totalVerts > 0 && onUpdateItemStatsRef.current) {
+          onUpdateItemStatsRef.current(item.id, {
+            vertexCount: totalVerts,
+            faceCount: totalFaces,
+          });
+        }
+
         if (!item.transform && onUpdateTransformRef.current) {
           onUpdateTransformRef.current(
             item.id,
@@ -689,6 +1202,7 @@ export default function StudioViewer({
         }
       } catch (err) {
         console.error(`Failed to load studio mesh ${item.label}:`, err);
+        onMeshErrorRef.current?.(item.id, err);
       } finally {
         loadingIdsRef.current.delete(item.id);
         if (isMountedRef.current) {
@@ -729,10 +1243,10 @@ export default function StudioViewer({
     for (const group of loadedGroupsRef.current.values()) {
       if (!group.visible) continue;
       const cloned = group.clone(true);
-      // Remove contact shadow discs from exported GLB
+      // Remove contact shadow discs and wireframe overlays from exported GLB
       const toRemove = [];
       cloned.traverse((child) => {
-        if (child.userData?.isContactShadow) {
+        if (child.userData?.isContactShadow || child.userData?.isWireframeOverlay) {
           toRemove.push(child);
         }
       });
@@ -761,301 +1275,262 @@ export default function StudioViewer({
     );
   }, []);
 
+  const handleExportSceneObj = useCallback(() => {
+    if (loadedGroupsRef.current.size === 0) return;
+    const exportGroup = new THREE.Group();
+    exportGroup.name = 'Pixel2MeshStudioScene';
+
+    for (const group of loadedGroupsRef.current.values()) {
+      if (!group.visible) continue;
+      const cloned = group.clone(true);
+      const toRemove = [];
+      cloned.traverse((child) => {
+        if (child.userData?.isContactShadow || child.userData?.isWireframeOverlay) {
+          toRemove.push(child);
+        }
+      });
+      toRemove.forEach((child) => child.parent?.remove(child));
+      exportGroup.add(cloned);
+    }
+
+    const exporter = new OBJExporter();
+    const objText = exporter.parse(exportGroup);
+    const blob = new Blob([objText], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pixel2mesh-studio-scene-${Date.now()}.obj`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, []);
+
+  const snapCameraToAxis = useCallback((dir) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+    const dist = camera.position.distanceTo(controls.target) || 4.5;
+    const offset = dir.clone().normalize().multiplyScalar(dist);
+    camera.position.copy(controls.target).add(offset);
+    if (Math.abs(dir.y) > 0.99) {
+      camera.up.set(0, 0, dir.y > 0 ? -1 : 1);
+    } else {
+      camera.up.set(0, 1, 0);
+    }
+    camera.lookAt(controls.target);
+    controls.update();
+  }, []);
+
+  const frameBox = useCallback((box) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls || box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 0.5);
+    const fov = THREE.MathUtils.degToRad(camera.fov);
+    const dist = (maxDim / (2 * Math.tan(fov / 2))) * 1.6;
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    if (dir.lengthSq() < 1e-6) dir.set(0.6, 0.4, 0.7).normalize();
+    controls.target.copy(center);
+    camera.position.copy(center).addScaledVector(dir, Math.max(dist, 1.5));
+    controls.update();
+  }, []);
+
+  const frameSelected = useCallback(() => {
+    const id = selectedIdRef.current;
+    if (!id || !loadedGroupsRef.current.has(id)) return;
+    const group = loadedGroupsRef.current.get(id);
+    group.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    group.traverse((c) => {
+      if (c.isMesh && !c.userData?.isContactShadow && !c.userData?.isWireframeOverlay) {
+        box.expandByObject(c);
+      }
+    });
+    frameBox(box);
+  }, [frameBox]);
+
+  const frameAll = useCallback(() => {
+    const box = new THREE.Box3();
+    for (const group of loadedGroupsRef.current.values()) {
+      if (!group.visible) continue;
+      group.updateMatrixWorld(true);
+      group.traverse((c) => {
+        if (c.isMesh && !c.userData?.isContactShadow && !c.userData?.isWireframeOverlay) {
+          box.expandByObject(c);
+        }
+      });
+    }
+    if (box.isEmpty()) {
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      if (camera && controls) {
+        controls.target.set(0, 0.45, 0);
+        camera.position.set(3.2, 2.2, 4.0);
+        controls.update();
+      }
+      return;
+    }
+    frameBox(box);
+  }, [frameBox]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      saveImage: handleSaveImage,
+      exportGlb: handleExportSceneGlb,
+      exportObj: handleExportSceneObj,
+      frameSelected,
+      frameAll,
+      isExportingGlb: () => exportingGlb,
+    }),
+    [handleSaveImage, handleExportSceneGlb, handleExportSceneObj, frameSelected, frameAll, exportingGlb]
+  );
+
   const selectedItem = items.find((item) => item.id === selectedId);
   const focusRing =
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500';
 
   return (
-    <div className="relative w-full h-[480px] lg:h-[540px] rounded-2xl overflow-hidden border border-slate-700/60 bg-slate-900 shadow-2xl flex flex-col">
-      {/* 3D Canvas Container */}
-      <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+    <div
+      className="relative w-full h-full overflow-hidden bg-[var(--bg-viewport)] flex flex-col select-none"
+      onPointerDown={() => onViewportFocus?.()}
+    >
+      {/* Viewport Header (inside viewport, top) */}
+      {blenderHeader && (
+        <div className="h-7 px-2 bg-[var(--bg-panel)] border-b border-[var(--border)] flex items-center justify-between gap-2 text-[11px] text-[var(--text)] z-10 flex-shrink-0">
+          {/* Left: Lighting Presets */}
+          <div className="flex items-center gap-1" role="group" aria-label="Lighting presets">
+            <Sun className="w-3 h-3 text-[var(--accent)] mr-0.5 flex-shrink-0" aria-hidden="true" />
+            {Object.values(SCENE_TEMPLATES).map((preset) => {
+              const active = template === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => onTemplateChange?.(preset.id)}
+                  aria-pressed={active}
+                  className={`px-1.5 h-[20px] rounded-[var(--radius)] text-[11px] transition-colors ${
+                    active
+                      ? 'bg-[var(--accent)] text-white font-medium'
+                      : 'text-[var(--text)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
 
-      {/* Loading Overlay */}
-      {loadingCount > 0 && (
-        <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-20 pointer-events-none">
-          <RefreshCw className="w-7 h-7 text-blue-500 animate-spin" />
-          <p className="text-xs font-medium text-slate-100">Adding mesh to Studio...</p>
-        </div>
-      )}
+          {/* Right: Shading Mode & Overlays */}
+          <div className="flex items-center gap-1.5">
+            <SegmentedControl
+              ariaLabel="Shading mode"
+              value={activeShadingMode}
+              onChange={setActiveShadingMode}
+              options={[
+                { id: 'wireframe', label: 'Wireframe' },
+                { id: 'clay', label: 'Clay' },
+                { id: 'shaded', label: 'Shaded' },
+              ]}
+            />
 
-      {/* Empty State Hint */}
-      {items.length === 0 && loadingCount === 0 && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
-          <div className="px-4 py-3 rounded-xl bg-slate-900/85 border border-slate-700/80 backdrop-blur-md text-center max-w-xs shadow-lg">
-            <p className="text-xs font-semibold text-slate-100">Studio Scene is Empty</p>
-            <p className="text-[11px] text-slate-300 mt-1">
-              Click <span className="text-blue-400 font-medium">Add to Studio</span> on any
-              reconstructed mesh to compose a multi-object scene.
-            </p>
+            <div className="w-px h-3.5 bg-[var(--border)]" aria-hidden="true" />
+
+            {/* Overlay Toggles: Grid, Axes, Wireframe Overlay */}
+            <div className="flex items-center gap-0.5">
+              <IconButton
+                icon={Grid3x3}
+                size="xs"
+                active={showGrid}
+                title="Toggle Floor Grid"
+                onClick={() => onShowGridChange?.(!showGrid)}
+              >
+                <span>Grid</span>
+              </IconButton>
+              <IconButton
+                icon={Axis3d}
+                size="xs"
+                active={showAxes}
+                title="Toggle World Axes"
+                onClick={() => onShowAxesChange?.(!showAxes)}
+              >
+                <span>Axes</span>
+              </IconButton>
+              <IconButton
+                icon={Eye}
+                size="xs"
+                active={activeWireframeOverlay}
+                title="Toggle Wireframe Overlay"
+                onClick={() => setActiveWireframeOverlay(!activeWireframeOverlay)}
+              >
+                <span>Wire</span>
+              </IconButton>
+            </div>
+
+            <div className="w-px h-3.5 bg-[var(--border)]" aria-hidden="true" />
+
+            {/* Snapping & Turntable */}
+            <div className="flex items-center gap-0.5">
+              <IconButton
+                icon={ArrowDownToLine}
+                size="xs"
+                active={groundSnap}
+                title="Snap to Ground (Y = 0)"
+                onClick={() => setGroundSnap(!groundSnap)}
+              />
+              <IconButton
+                icon={Grid}
+                size="xs"
+                active={gridSnap}
+                title="Grid Snapping (0.25m / 15°)"
+                onClick={() => setGridSnap(!gridSnap)}
+              />
+              <IconButton
+                icon={RotateCw}
+                size="xs"
+                active={turntable && !prefersReducedMotion}
+                disabled={prefersReducedMotion}
+                title="Turntable Auto-Rotate"
+                onClick={() => setTurntable(!turntable)}
+              />
+            </div>
           </div>
         </div>
       )}
 
-      {/* Top Overlay: Scene Templates, Undo/Redo, Snapping, Export GLB, Clear */}
-      <div className="absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        {/* Scene Template Selector */}
-        <div
-          role="group"
-          aria-label="Scene templates"
-          className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md shadow-lg pointer-events-auto"
-        >
-          <Sun className="w-3.5 h-3.5 text-amber-400 ml-1.5 mr-0.5" aria-hidden="true" />
-          {Object.values(SCENE_TEMPLATES).map((preset) => {
-            const active = template === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => onTemplateChange?.(preset.id)}
-                aria-pressed={active}
-                className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-all ${focusRing} ${
-                  active
-                    ? 'bg-blue-600 text-white shadow'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
+      {/* 3D Canvas Container */}
+      <div className="relative flex-1 min-h-0 w-full">
+        <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+
+        {/* Top-Right Axis Gizmo */}
+        <div className="absolute top-2.5 right-2.5 z-10 pointer-events-none">
+          <AxisGizmo ref={axisGizmoRef} onSnapAxis={snapCameraToAxis} />
         </div>
 
-        {/* Right Top Controls: Undo/Redo, Ground/Grid Snap, Export GLB, Clear */}
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md shadow-lg pointer-events-auto">
-          <button
-            type="button"
-            onClick={onUndo}
-            disabled={!canUndo}
-            aria-label="Undo"
-            title="Undo (Ctrl/Cmd+Z)"
-            className={`p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed transition-all ${focusRing}`}
-          >
-            <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={onRedo}
-            disabled={!canRedo}
-            aria-label="Redo"
-            title="Redo (Ctrl/Cmd+Shift+Z)"
-            className={`p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed transition-all ${focusRing}`}
-          >
-            <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
+        {/* Loading Overlay */}
+        {loadingCount > 0 && (
+          <div className="absolute inset-0 bg-[#1a1a1a]/60 flex flex-col items-center justify-center gap-2 z-20 pointer-events-none">
+            <RefreshCw className="w-6 h-6 text-[var(--accent)] animate-spin" />
+            <p className="text-[11px] font-medium text-[var(--text)]">Loading mesh...</p>
+          </div>
+        )}
 
-          <div className="w-px h-4 bg-slate-700/80 mx-0.5" aria-hidden="true" />
-
-          <button
-            type="button"
-            onClick={() => setGroundSnap((v) => !v)}
-            aria-pressed={groundSnap}
-            aria-label="Toggle ground snapping"
-            title="Ground snapping (keep objects on floor)"
-            className={`p-1.5 rounded-lg transition-all ${focusRing} ${
-              groundSnap ? 'bg-blue-950/70 text-blue-400' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <ArrowDownToLine className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setGridSnap((v) => !v)}
-            aria-pressed={gridSnap}
-            aria-label="Toggle grid snapping"
-            title="Grid snapping (0.25m / 15°)"
-            className={`p-1.5 rounded-lg transition-all ${focusRing} ${
-              gridSnap ? 'bg-blue-950/70 text-blue-400' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <Grid className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-
-          {items.length > 0 && (
-            <>
-              <div className="w-px h-4 bg-slate-700/80 mx-0.5" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={handleExportSceneGlb}
-                disabled={exportingGlb}
-                className={`px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 flex items-center gap-1 transition-all ${focusRing}`}
-                title="Export entire Studio scene as .GLB"
-              >
-                <FileDown className="w-3.5 h-3.5 text-blue-400" aria-hidden="true" />
-                <span>{exportingGlb ? 'Exporting...' : 'Export GLB'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClearAll}
-                className={`p-1.5 rounded-lg text-slate-300 hover:text-red-300 hover:bg-slate-800 transition-all ${focusRing}`}
-                aria-label="Clear scene"
-                title="Clear all objects from Studio"
-              >
-                <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Bottom Compact Toolbar */}
-      <div className="absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        {/* Left: Transform Tools + Duplicate + Delete */}
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md shadow-xl pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => setTransformMode('translate')}
-            aria-pressed={transformMode === 'translate'}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1 ${focusRing} ${
-              transformMode === 'translate'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <Move className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Move</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTransformMode('rotate')}
-            aria-pressed={transformMode === 'rotate'}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1 ${focusRing} ${
-              transformMode === 'rotate'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Rotate</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTransformMode('scale')}
-            aria-pressed={transformMode === 'scale'}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1 ${focusRing} ${
-              transformMode === 'scale'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Scale</span>
-          </button>
-
-          <div className="w-px h-5 bg-slate-700/80 mx-0.5" aria-hidden="true" />
-
-          <button
-            type="button"
-            onClick={() => selectedId && onDuplicateItem?.(selectedId)}
-            disabled={!selectedId}
-            aria-label="Duplicate selected object"
-            title="Duplicate selected object"
-            className={`p-1.5 rounded-lg text-xs transition-all ${focusRing} ${
-              selectedId
-                ? 'text-slate-300 hover:bg-slate-800 hover:text-blue-300'
-                : 'text-slate-600 cursor-not-allowed'
-            }`}
-          >
-            <Copy className="w-4 h-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={() => selectedId && onRemoveItem?.(selectedId)}
-            disabled={!selectedId}
-            aria-label="Delete selected object"
-            title="Delete selected object"
-            className={`p-1.5 rounded-lg text-xs transition-all ${focusRing} ${
-              selectedId
-                ? 'text-red-400 hover:bg-red-950/60 hover:text-red-300'
-                : 'text-slate-600 cursor-not-allowed'
-            }`}
-          >
-            <Trash2 className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        {/* Right: Selected Badge, Material, Turntable, Save Image */}
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md shadow-xl pointer-events-auto">
-          {selectedItem && (
-            <>
-              <span className="px-2 text-[11px] font-medium text-slate-200 flex items-center gap-1">
-                <Layers className="w-3 h-3 text-blue-400" aria-hidden="true" />
-                <span>{selectedItem.label}</span>
-              </span>
-              <div className="w-px h-5 bg-slate-700/80 mx-0.5" aria-hidden="true" />
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => setWireframe((w) => !w)}
-            aria-pressed={wireframe}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1 ${focusRing} ${
-              wireframe
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Wireframe</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setRenderMode('clay')}
-            aria-pressed={renderMode === 'clay'}
-            className={`px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${focusRing} ${
-              renderMode === 'clay'
-                ? 'bg-slate-700 text-amber-200 font-semibold'
-                : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            Clay
-          </button>
-          <button
-            type="button"
-            onClick={() => setRenderMode('shaded')}
-            aria-pressed={renderMode === 'shaded'}
-            className={`px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${focusRing} ${
-              renderMode === 'shaded'
-                ? 'bg-slate-700 text-blue-300 font-semibold'
-                : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            Shaded
-          </button>
-
-          <div className="w-px h-5 bg-slate-700/80 mx-0.5" aria-hidden="true" />
-
-          <button
-            type="button"
-            onClick={() => setTurntable((t) => !t)}
-            disabled={prefersReducedMotion}
-            aria-pressed={turntable && !prefersReducedMotion}
-            aria-label="Toggle turntable auto-rotate"
-            title={
-              prefersReducedMotion
-                ? 'Turntable disabled (prefers-reduced-motion)'
-                : 'Toggle turntable auto-rotate'
-            }
-            className={`p-1.5 rounded-lg text-xs transition-all ${focusRing} ${
-              turntable && !prefersReducedMotion
-                ? 'text-blue-400 bg-blue-950/60'
-                : 'text-slate-400 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed'
-            }`}
-          >
-            <RotateCw className="w-4 h-4" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSaveImage}
-            aria-label="Save studio image as PNG"
-            title="Save image (PNG)"
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 flex items-center gap-1.5 transition-all ${focusRing}`}
-          >
-            <Camera className="w-3.5 h-3.5 text-blue-400" aria-hidden="true" />
-            <span>Save image</span>
-          </button>
-        </div>
+        {/* Empty State Hint */}
+        {items.length === 0 && loadingCount === 0 && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+            <div className="px-4 py-2.5 rounded-[var(--radius)] bg-[var(--bg-panel)] border border-[var(--border)] text-center max-w-xs">
+              <p className="text-xs font-medium text-[var(--text)]">Viewport Empty</p>
+              <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                Use <span className="text-[var(--accent)]">Add &gt; From Demo Gallery</span> or{' '}
+                <span className="text-[var(--accent)]">From Photo</span>, or drop a .glb / .obj file.
+              </p>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
-}
+});
+
+export default StudioViewer;

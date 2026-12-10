@@ -4,6 +4,14 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { RotateCw, Eye, Grid, Maximize2, RefreshCw, Box } from 'lucide-react';
+import SegmentedControl from './ui/SegmentedControl';
+import IconButton from './ui/IconButton';
+import { fixConsistentWinding } from '../lib/meshUtils';
+import {
+  animateMeshArrival,
+  buildStageMorphMapping,
+  applyMorphBlend,
+} from '../hooks/useMeshMorph';
 
 export default function MeshViewer({
   glbUrl,
@@ -14,6 +22,8 @@ export default function MeshViewer({
   faceCount = 4928,
   category = 'Object',
   stageLabel = null,
+  stageProgress = null,
+  stageMeshes = null,
 }) {
   const containerRef = useRef(null);
   const [wireframe, setWireframe] = useState(false);
@@ -30,6 +40,9 @@ export default function MeshViewer({
   const currentMeshGroupRef = useRef(null);
   const gridHelperRef = useRef(null);
   const normalizationRef = useRef({ key: null, transform: null });
+  const lastJobRefKey = useRef(null);
+  const arrivalCleanupRef = useRef(null);
+  const stageCacheRef = useRef({ jobKey: null, stages: new Map(), mappings: new Map() });
   const renderModeRef = useRef(renderMode);
   const wireframeRef = useRef(wireframe);
 
@@ -42,9 +55,9 @@ export default function MeshViewer({
     const container = containerRef.current;
     if (!container) return;
 
-    // 1. Scene setup: Light neutral studio backdrop (#e2e8f0)
+    // 1. Scene setup: Dark Blender viewport backdrop (#3d3d3d)
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xe2e8f0);
+    scene.background = new THREE.Color(0x3d3d3d);
     sceneRef.current = scene;
 
     // 2. Camera setup
@@ -94,8 +107,8 @@ export default function MeshViewer({
     rimLight.position.set(0, 5, -5);
     scene.add(rimLight);
 
-    // 6. Floor plane and soft faded grid (sits at y = 0)
-    const gridHelper = new THREE.GridHelper(4, 20, 0x94a3b8, 0xcfd8dc);
+    // 6. Floor plane and dark grid (sits at y = 0, matching Studio)
+    const gridHelper = new THREE.GridHelper(4, 20, 0x1a1a1a, 0x2a2a2a);
     gridHelper.position.y = 0;
     scene.add(gridHelper);
     gridHelperRef.current = gridHelper;
@@ -103,9 +116,9 @@ export default function MeshViewer({
     // Soft circular ground shadow receiver disk
     const shadowGeo = new THREE.CircleGeometry(1.5, 32);
     const shadowMat = new THREE.MeshBasicMaterial({
-      color: 0x94a3b8,
+      color: 0x1a1a1a,
       transparent: true,
-      opacity: 0.25,
+      opacity: 0.35,
       depthWrite: false,
     });
     const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
@@ -126,10 +139,16 @@ export default function MeshViewer({
 
     const handleResize = () => {
       if (!container || !renderer || !camera) return;
-      camera.aspect = container.clientWidth / container.clientHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w > 0 && h > 0) {
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
     };
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(container);
     window.addEventListener('resize', handleResize);
 
     const handleKeyDown = (e) => {
@@ -143,6 +162,7 @@ export default function MeshViewer({
 
     return () => {
       cancelAnimationFrame(animationFrameId);
+      resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('keydown', handleKeyDown);
       renderer.dispose();
@@ -217,14 +237,19 @@ export default function MeshViewer({
     };
   };
 
-  const applyTransformAndMount = (object3D, transform) => {
+  const applyTransformAndMount = (object3D, transform, animateArrival = false) => {
+    if (arrivalCleanupRef.current) {
+      arrivalCleanupRef.current();
+      arrivalCleanupRef.current = null;
+    }
     if (currentMeshGroupRef.current && sceneRef.current) {
       sceneRef.current.remove(currentMeshGroupRef.current);
     }
 
-    // 1. Recompute smooth vertex normals on indexed geometry
+    // 1. Fix face winding & recompute smooth vertex normals on indexed geometry
     object3D.traverse((child) => {
       if (child.isMesh && child.geometry) {
+        fixConsistentWinding(child.geometry);
         child.geometry.deleteAttribute('normal');
         child.geometry.computeVertexNormals();
         child.castShadow = true;
@@ -234,8 +259,12 @@ export default function MeshViewer({
     });
 
     // 2. Apply shared Stage 3 normalization scale & grounded position
-    object3D.scale.set(transform.scale, transform.scale, transform.scale);
     object3D.position.copy(transform.position);
+    if (animateArrival) {
+      arrivalCleanupRef.current = animateMeshArrival(object3D, transform.scale, 300, 0.82);
+    } else {
+      object3D.scale.set(transform.scale, transform.scale, transform.scale);
+    }
 
     sceneRef.current.add(object3D);
     currentMeshGroupRef.current = object3D;
@@ -301,7 +330,9 @@ export default function MeshViewer({
           normalizationRef.current = { key: refKey, transform };
         }
 
-        applyTransformAndMount(loadedObj, transform);
+        const isNewJob = lastJobRefKey.current !== refKey;
+        lastJobRefKey.current = refKey;
+        applyTransformAndMount(loadedObj, transform, isNewJob);
       } catch (err) {
         if (!cancelled) {
           console.error('Failed to load mesh:', err);
@@ -315,6 +346,74 @@ export default function MeshViewer({
       cancelled = true;
     };
   }, [glbUrl, objUrl, referenceGlbUrl, referenceObjUrl]);
+
+  // Morph between stage meshes when stageProgress is fractional (scrubbing / animating)
+  useEffect(() => {
+    if (stageProgress == null || !Array.isArray(stageMeshes) || stageMeshes.length < 2) return;
+    if (!sceneRef.current || !currentMeshGroupRef.current) return;
+
+    const refKey = `${referenceGlbUrl || glbUrl || ''}|${referenceObjUrl || objUrl || ''}`;
+    if (stageCacheRef.current.jobKey !== refKey) {
+      stageCacheRef.current = { jobKey: refKey, stages: new Map(), mappings: new Map() };
+    }
+
+    const lowStage = Math.max(1, Math.min(3, Math.floor(stageProgress)));
+    const highStage = Math.max(1, Math.min(3, Math.ceil(stageProgress)));
+    const t = stageProgress - lowStage;
+    if (lowStage === highStage || t < 1e-3 || t > 1 - 1e-3) return;
+
+    let cancelled = false;
+    const ensureStageGeo = async (stageNum) => {
+      if (stageCacheRef.current.stages.has(stageNum)) {
+        return stageCacheRef.current.stages.get(stageNum);
+      }
+      const meta = stageMeshes.find((m) => m.stage === stageNum);
+      if (!meta || (!meta.glb_url && !meta.obj_url)) return null;
+      const obj = await loadModelObject(meta.glb_url, meta.obj_url);
+      let foundGeo = null;
+      obj.traverse((c) => {
+        if (c.isMesh && c.geometry && !foundGeo) {
+          fixConsistentWinding(c.geometry);
+          foundGeo = c.geometry;
+        }
+      });
+      if (foundGeo) {
+        stageCacheRef.current.stages.set(stageNum, foundGeo);
+      }
+      return foundGeo;
+    };
+
+    const runMorph = async () => {
+      const [coarseGeo, fineGeo] = await Promise.all([
+        ensureStageGeo(lowStage),
+        ensureStageGeo(highStage),
+      ]);
+      if (cancelled || !coarseGeo || !fineGeo || !currentMeshGroupRef.current) return;
+
+      const mapKey = `${lowStage}->${highStage}`;
+      let mapping = stageCacheRef.current.mappings.get(mapKey);
+      if (!mapping) {
+        mapping = buildStageMorphMapping(coarseGeo, fineGeo);
+        if (mapping) stageCacheRef.current.mappings.set(mapKey, mapping);
+      }
+      if (!mapping) return;
+
+      currentMeshGroupRef.current.traverse((child) => {
+        if (
+          child.isMesh &&
+          child.geometry &&
+          child.geometry.attributes?.position?.count === mapping.nearestIdx.length
+        ) {
+          applyMorphBlend(child.geometry, mapping, t);
+        }
+      });
+    };
+
+    runMorph();
+    return () => {
+      cancelled = true;
+    };
+  }, [stageProgress, stageMeshes, glbUrl, objUrl, referenceGlbUrl, referenceObjUrl]);
 
   // Reapply material on state changes
   useEffect(() => {
@@ -335,121 +434,84 @@ export default function MeshViewer({
     }
   };
 
+  const prettyCategory =
+    category && category.length > 0
+      ? category.charAt(0).toUpperCase() + category.slice(1).toLowerCase()
+      : 'Object';
+
   return (
-    <div className="relative w-full h-[480px] lg:h-[540px] rounded-2xl overflow-hidden border border-slate-700/60 bg-slate-200 shadow-2xl flex flex-col">
-      {/* 3D Canvas Container */}
-      <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
-
-      {/* Loading Overlay */}
-      {loadingMesh && (
-        <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-20">
-          <RefreshCw className="w-8 h-8 text-blue-500 animate-spin" />
-          <p className="text-sm font-medium text-slate-100">Rendering 3D Mesh Geometry...</p>
+    <div className="relative w-full h-full min-h-[360px] rounded-[var(--radius)] overflow-hidden border border-[var(--border)] bg-[var(--bg-viewport)] flex flex-col select-none">
+      {/* Top Viewport Header (matching Studio, single-line non-wrapping) */}
+      <div className="h-7 px-2 bg-[var(--bg-panel)] border-b border-[var(--border)] flex items-center justify-between gap-2 text-[11px] text-[var(--text)] flex-shrink-0 z-10">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+          <Box className="w-3.5 h-3.5 text-[var(--accent)] flex-shrink-0" aria-hidden="true" />
+          <span className="truncate whitespace-nowrap font-medium text-[var(--text)]">
+            {prettyCategory}
+            {stageLabel ? ` · ${stageLabel}` : ''}
+            {` · ${vertexCount.toLocaleString()}v / ${faceCount.toLocaleString()}f`}
+          </span>
         </div>
-      )}
 
-      {/* Top Floating Badge: Category & Mesh Stats */}
-      <div className="absolute top-4 left-4 z-10 flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700/80 backdrop-blur-md shadow-lg text-xs font-medium text-slate-100">
-          <Box className="w-3.5 h-3.5 text-blue-400" />
-          <span>{category.toUpperCase()} MESH</span>
-          {stageLabel && (
-            <span className="px-1.5 py-0.5 rounded bg-blue-950 border border-blue-700/70 text-[10px] font-mono text-blue-300">
-              {stageLabel}
-            </span>
-          )}
-        </div>
-        <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/85 border border-slate-700/80 backdrop-blur-md text-xs font-mono text-slate-300">
-          <span className="text-blue-400 font-semibold">{vertexCount.toLocaleString()}</span> verts / <span className="text-slate-100">{faceCount.toLocaleString()}</span> faces
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <SegmentedControl
+            ariaLabel="Shading mode"
+            value={renderMode}
+            onChange={setRenderMode}
+            options={[
+              { id: 'clay', label: 'Clay' },
+              { id: 'shaded', label: 'Shaded' },
+              { id: 'flat', label: 'Flat' },
+              { id: 'normal', label: 'Normals' },
+            ]}
+          />
+
+          <div className="w-px h-3.5 bg-[var(--border)]" aria-hidden="true" />
+
+          <div className="flex items-center gap-0.5">
+            <IconButton
+              icon={Eye}
+              size="xs"
+              active={wireframe}
+              title="Toggle Wireframe (W)"
+              onClick={() => setWireframe(!wireframe)}
+            >
+              <span>Wire</span>
+            </IconButton>
+            <IconButton
+              icon={RotateCw}
+              size="xs"
+              active={autoRotate}
+              title="Toggle Auto-Rotate"
+              onClick={() => setAutoRotate(!autoRotate)}
+            />
+            <IconButton
+              icon={Grid}
+              size="xs"
+              active={showGrid}
+              title="Toggle Grid Helper"
+              onClick={() => setShowGrid(!showGrid)}
+            />
+            <IconButton
+              icon={Maximize2}
+              size="xs"
+              title="Reset Camera (R)"
+              onClick={resetCamera}
+            />
+          </div>
         </div>
       </div>
 
-      {/* Bottom Floating Control Bar */}
-      <div className="absolute bottom-4 left-4 right-4 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        {/* Left Toolbar */}
-        <div className="flex items-center gap-1.5 p-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md shadow-xl pointer-events-auto">
-          {/* Wireframe toggle */}
-          <button
-            onClick={() => setWireframe(!wireframe)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${
-              wireframe
-                ? 'bg-blue-600 text-white shadow-md'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-            title="Toggle Wireframe (W)"
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>Wireframe</span>
-          </button>
+      {/* 3D Canvas Container */}
+      <div className="relative flex-1 min-h-0 w-full">
+        <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-          {/* Render Mode Selectors */}
-          <button
-            onClick={() => setRenderMode('clay')}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              renderMode === 'clay' ? 'bg-slate-700 text-amber-200 font-semibold' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            Clay
-          </button>
-          <button
-            onClick={() => setRenderMode('shaded')}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              renderMode === 'shaded' ? 'bg-slate-700 text-blue-300 font-semibold' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            Shaded
-          </button>
-          <button
-            onClick={() => setRenderMode('flat')}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              renderMode === 'flat' ? 'bg-slate-700 text-cyan-300 font-semibold' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            Flat
-          </button>
-          <button
-            onClick={() => setRenderMode('normal')}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              renderMode === 'normal' ? 'bg-slate-700 text-pink-300 font-semibold' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            Normals
-          </button>
-        </div>
-
-        {/* Right Toolbar */}
-        <div className="flex items-center gap-1.5 p-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md shadow-xl pointer-events-auto">
-          {/* Auto Rotate */}
-          <button
-            onClick={() => setAutoRotate(!autoRotate)}
-            className={`p-1.5 rounded-lg text-xs transition-all ${
-              autoRotate ? 'text-blue-400 bg-blue-950/60' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-            title="Toggle Auto-Rotate"
-          >
-            <RotateCw className="w-4 h-4" />
-          </button>
-
-          {/* Grid Toggle */}
-          <button
-            onClick={() => setShowGrid(!showGrid)}
-            className={`p-1.5 rounded-lg text-xs transition-all ${
-              showGrid ? 'text-blue-400 bg-blue-950/60' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-            title="Toggle Grid Helper"
-          >
-            <Grid className="w-4 h-4" />
-          </button>
-
-          {/* Reset Camera */}
-          <button
-            onClick={resetCamera}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-all text-xs flex items-center gap-1"
-            title="Reset Camera (R)"
-          >
-            <Maximize2 className="w-4 h-4" />
-          </button>
-        </div>
+        {/* Loading Overlay */}
+        {loadingMesh && (
+          <div className="absolute inset-0 bg-[#1a1a1a]/60 flex flex-col items-center justify-center gap-2 z-20">
+            <RefreshCw className="w-6 h-6 text-[var(--accent)] animate-spin" />
+            <p className="text-[11px] font-medium text-[var(--text)]">Rendering 3D mesh...</p>
+          </div>
+        )}
       </div>
     </div>
   );
