@@ -6,7 +6,7 @@ The system utilizes a coarse-to-fine Graph Convolutional Network (GCN) with perc
 
 ---
 
-## 🛠 Tech Stack
+## Tech Stack
 
 - **Machine Learning**: PyTorch, Graph Convolutions, Multi-scale VGG-16 Feature Pooling, ShapeNet Core v2 (Airplane, Car, Chair)
 - **Image Preprocessing**: `rembg` (`u2net` / ONNX Runtime), SciPy, Pillow, per-category ShapeNet framing calibration
